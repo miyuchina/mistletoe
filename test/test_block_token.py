@@ -353,6 +353,16 @@ class TestListItem(unittest.TestCase):
         self.assertIsInstance(tokens[0].children[0].children[2], block_token.BlockCode)
 
 
+class TestListItemStartingWithTable(unittest.TestCase):
+    def test_item_starting_with_a_table_continues_the_list(self):
+        lines = ['- a\n', '- | x | y |\n', '  | --- | --- |\n']
+        tokens = block_token.tokenize(lines)
+        self.assertEqual(len(tokens), 1)
+        self.assertEqual(len(tokens[0].children), 2)
+        table = tokens[0].children[1].children[0]
+        self.assertIsInstance(table, block_token.Table)
+
+
 class TestList(unittest.TestCase):
     def test_different_markers(self):
         lines = ['- foo\n',
