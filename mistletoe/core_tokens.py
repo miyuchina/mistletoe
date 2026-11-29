@@ -28,6 +28,7 @@ _code_matches: list[re.Match[str]] = []
 
 def find_core_tokens(string, root):
     delimiters = []
+    brackets = []
     matches = []
     escaped = False
     in_delimiter_run = None
@@ -67,6 +68,7 @@ def find_core_tokens(string, root):
             start = i
         if not escaped:
             if c == '[':
+                brackets.append(len(delimiters))
                 if not in_image:
                     delimiters.append(Delimiter(i, i + 1, string))
                 else:
@@ -75,7 +77,7 @@ def find_core_tokens(string, root):
             elif c == '!':
                 in_image = True
             elif c == ']':
-                i = find_link_image(string, i, delimiters, matches, root, bracket_prefix)
+                i = find_link_image(string, i, delimiters, matches, root, bracket_prefix, brackets)
             elif in_image:
                 in_image = False
         else:
@@ -101,14 +103,23 @@ def _unescaped_bracket_prefix(string):
     return counts
 
 
-def find_link_image(string, offset, delimiters, matches, root=None, bracket_prefix=None):
-    for i in range(len(delimiters) - 1, -1, -1):
+def find_link_image(string, offset, delimiters, matches, root=None, bracket_prefix=None,
+                    brackets=None):
+    # `brackets` holds the indices of the delimiters made at each `[` still
+    # open, nearest last, so a closing bracket finds its opener without going
+    # back over every delimiter after it. An opener that finds no link stays
+    # in the list, marked removed, for process_emphasis to drop: taking it out
+    # here would shift every delimiter after it, and move the openers' indices.
+    if brackets is None:
+        brackets = [i for i, delimiter in enumerate(delimiters) if not delimiter.removed]
+    while brackets:
+        i = brackets.pop()
         delimiter = delimiters[i]
         # found a link/image delimiter
         if delimiter.type in ('[', '!['):
             # not active, remove delimiter
             if not delimiter.active:
-                delimiters.pop(i)
+                delimiter.removed = True
                 return offset
             match = match_link_image(string, offset, delimiter, root, bracket_prefix)
             # found match
@@ -123,13 +134,18 @@ def find_link_image(string, offset, delimiters, matches, root=None, bracket_pref
                 # shift index till end of match
                 return match.end() - 1
             # no match, remove delimiter
-            delimiters.pop(i)
+            delimiter.removed = True
             return offset
     # no link/image delimiter
     return offset
 
 
 def process_emphasis(string, stack_bottom, delimiters, matches):
+    # Drop the openers find_link_image marked removed. All the delimiters
+    # above the stack bottom are deleted at the end, so this copies each once.
+    first = 0 if stack_bottom is None else stack_bottom + 1
+    delimiters[first:] = [delimiter for delimiter in delimiters[first:]
+                          if not delimiter.removed]
     star_bottom = stack_bottom
     underscore_bottom = stack_bottom
     curr_pos = next_closer(stack_bottom, delimiters)
@@ -453,6 +469,7 @@ class Delimiter:
         self.type = string[start:end]
         self.number = end - start
         self.active = True
+        self.removed = False  # set by find_link_image
         self.start = start
         self.end = end
         if self.type.startswith(('*', '_')):
