@@ -26,6 +26,11 @@ code_pattern = re.compile(r"(?<!\\|`)(?:\\\\)*(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.D
 _code_matches: list[re.Match[str]] = []
 
 
+# Stands for the text of a MatchObj field that is read from the match's
+# string only when it is asked for.
+UNREAD = object()
+
+
 def find_core_tokens(string, root):
     delimiters = []
     matches = []
@@ -149,7 +154,7 @@ def process_emphasis(string, stack_bottom, delimiters, matches):
             n = 2 if closer.number >= 2 and opener.number >= 2 else 1
             start = opener.end - n
             end = closer.start + n
-            match = MatchObj(start, end, (start + n, end - n, None), string=string)
+            match = MatchObj(start, end, (start + n, end - n, UNREAD), string=string)
             match.type = 'Strong' if n == 2 else 'Emphasis'
             match.delimiter = string[start]
             matches.append(match)
@@ -196,9 +201,9 @@ def match_link_image(string, offset, delimiter, root=None, bracket_prefix=None):
                 if paren_index < len(string) and string[paren_index] == ')':
                     end = paren_index + 1
                     match = MatchObj(start, end,
-                                      (text_start, text_end, string[text_start:text_end]),
+                                      (text_start, text_end, UNREAD),
                                       (dest_start, dest_end, dest),
-                                      (title_start, title_end, title))
+                                      (title_start, title_end, title), string=string)
                     match.type = 'Link' if not image else 'Image'
                     match.dest_type = "angle_uri" if dest_start < dest_end and string[dest_start] == "<" else "uri"
                     match.title_delimiter = string[title_start] if title_start < title_end else None
@@ -211,9 +216,9 @@ def match_link_image(string, offset, delimiter, root=None, bracket_prefix=None):
             match_info, (dest, title) = result
             end = match_info[1]
             match = MatchObj(start, end,
-                              (text_start, text_end, string[text_start:text_end]),
+                              (text_start, text_end, UNREAD),
                               (-1, -1, dest),
-                              (-1, -1, title))
+                              (-1, -1, title), string=string)
             match.type = 'Link' if not image else 'Image'
             match.label = match_info[2]
             match.dest_type = "full"
@@ -518,9 +523,9 @@ class MatchObj:
 
     @property
     def fields(self):
-        # A field given as (start, end, None) reads its text from the string
+        # A field given as (start, end, UNREAD) reads its text from the string
         # only when asked for it.
-        return tuple((start, end, self._string[start:end] if text is None else text)
+        return tuple((start, end, self._string[start:end] if text is UNREAD else text)
                      for start, end, text in self._fields)
 
     def start(self, n=0):

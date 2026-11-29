@@ -298,6 +298,21 @@ class TestCoreTokens(TestCase):
                 small, large = (work_of(shape(size)) for size in (n, 2 * n))
                 self.assertLess(large, 2.5 * small)
 
+    def test_nested_image_texts_are_not_copied(self):
+        # Each image's text holds every image inside it, so copying it when the match
+        # is made grows with the text times the depth squared, and the work for twice
+        # the depth more than triples. The destination and label scans, which grow with
+        # the depth squared alone, are outweighed when the texts are long.
+        m = 500
+        cases = [
+            ('inline', lambda n: ('![' + 'x' * m) * n + '](c)' * n),
+            ('reference', lambda n: ('![' + 'x' * m) * n + '][r]' * n + '\n\n[r]: /u\n'),
+        ]
+        for name, source in cases:
+            with self.subTest(name):
+                small, large = (work_of(source(n)) for n in (100, 200))
+                self.assertLess(large, 2.5 * small)
+
     def test_emphasis_pairs_as_commonmark_says(self):
         # Each output is what CommonMark gives, and each changes if process_emphasis reads on
         # from the wrong delimiter after a match, keeps a delimiter it should drop, or looks for
@@ -315,9 +330,9 @@ class TestCoreTokens(TestCase):
                 self.assertEqual(markdown(source + '\n'), html)
 
     def test_match_obj_reads_a_text_left_out_from_its_string(self):
-        match = MatchObj(0, 5, (1, 4, None), string='*abc*')
-        self.assertEqual(match.fields, ((1, 4, 'abc'),))
-        self.assertEqual((match.start(1), match.end(1), match.group(1), match.group()), (1, 4, 'abc', 'abc'))
+        match = MatchObj(0, 5, (1, 4, core_tokens.UNREAD), (-1, -1, None), string='*abc*')
+        self.assertEqual(match.fields, ((1, 4, 'abc'), (-1, -1, None)))
+        self.assertEqual((match.start(1), match.end(1), match.group(1), match.group(2)), (1, 4, 'abc', None))
 
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
