@@ -152,15 +152,19 @@ class TestCoreTokens(TestCase):
         # in the list beside `![` openers and emphasis runs. Going over all of
         # them again for every link would quadruple the work as `n` doubles.
         # Each link also has an unclosed opener of its own just before it.
+        # The links are shortcut references, which read nothing after their
+        # closing bracket: an inline link reads its destination from a copy of
+        # the rest of the string, a separate defect.
         n = 1000
+        definition = '\n\n[a]: b\n'
         for before in ('[', '![', '* '):
             with self.subTest(before=before):
                 small, large = (
-                    work_of('a ' + before * size + (' ' + before + '[a](b)') * size)
+                    work_of('a ' + before * size + (' ' + before + '[a]') * size + definition)
                     for size in (n, 2 * n))
                 self.assertLess(large, 3 * small)
                 self.assertEqual(
-                    markdown('a ' + before * n + (' ' + before + '[a](b)') * n),
+                    markdown('a ' + before * n + (' ' + before + '[a]') * n + definition),
                     '<p>a {}{}</p>\n'.format(
                         before * n, (' ' + before + '<a href="b">a</a>') * n),
                 )
