@@ -1,8 +1,53 @@
 from unittest import TestCase
+from unittest.mock import patch
 from time import perf_counter
-from mistletoe import markdown
+from mistletoe import core_tokens, markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
         is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
+
+
+class CountedList(list):
+    """A list that counts the items it copies, shifts or searches in C."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.moved = 0
+
+    def __getitem__(self, index):
+        item = super().__getitem__(index)
+        if isinstance(index, slice):
+            self.moved += len(item)
+        return item
+
+    def __delitem__(self, index):
+        # Every item after the ones deleted moves down.
+        stop = index.indices(len(self))[1] if isinstance(index, slice) else index % len(self) + 1
+        self.moved += len(self) - stop
+        super().__delitem__(index)
+
+    def remove(self, value):
+        self.moved += len(self)
+        super().remove(value)
+
+
+def emphasis_work(source):
+    """The delimiters that the lists process_emphasis is handed for `source`
+    copy, shift or search in C, counted rather than timed."""
+    real = core_tokens.process_emphasis
+    moved = 0
+
+    def process_emphasis(string, stack_bottom, delimiters, matches):
+        nonlocal moved
+        handed = CountedList(delimiters)
+        try:
+            real(string, stack_bottom, handed, matches)
+        finally:
+            delimiters[:] = handed
+            moved += handed.moved
+
+    with patch.object(core_tokens, 'process_emphasis', process_emphasis):
+        core_tokens.find_core_tokens(source, None)
+    return moved
 
 
 class TestCoreTokens(TestCase):
@@ -36,6 +81,36 @@ class TestCoreTokens(TestCase):
             markdown('[x](u`v) `good`'),
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
+
+    def test_emphasis_takes_linear_work(self):
+        # Copying or shifting the delimiters still to come at every closer makes the work at 2n
+        # four times that at n.
+        shapes = [
+            ('pairs', lambda n: '*a* ' * n),
+            ('nested', lambda n: '*a ' * n + 'b' + ' a*' * n),
+            ('closers', lambda n: 'a* ' * n),
+            ('pairs in a link', lambda n: '[' + '*a* ' * n + '](b)'),
+        ]
+        n = 1000
+        for name, shape in shapes:
+            with self.subTest(name):
+                self.assertLess(emphasis_work(shape(2 * n)), 3 * emphasis_work(shape(n)))
+
+    def test_emphasis_pairs_as_commonmark_says(self):
+        # Each output is what CommonMark gives, and each changes if process_emphasis reads on
+        # from the wrong delimiter after a match, keeps a delimiter it should drop, or looks for
+        # an opener too far down or outside the link it is processing.
+        cases = [
+            ('(b)_*__*_', '<p>(b)<em><em>__</em></em></p>\n'),
+            ('**a__*[**"', '<p><strong>a__*[</strong>"</p>\n'),
+            ('**_*__*', '<p>**_<em>__</em></p>\n'),
+            ('a*_[_](b)*', '<p>a*_<a href="b">_</a>*</p>\n'),
+            ('*" **"*', '<p>*" *<em>"</em></p>\n'),
+            ('[**(b)  ![****__]* [', '<p>[**(b)  ![***<em>__]</em> [</p>\n'),
+        ]
+        for source, html in cases:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source + '\n'), html)
 
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))

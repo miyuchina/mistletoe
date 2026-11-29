@@ -130,15 +130,23 @@ def find_link_image(string, offset, delimiters, matches, root=None, bracket_pref
 
 
 def process_emphasis(string, stack_bottom, delimiters, matches):
+    # The delimiters from stack_bottom on are kept in two lists: those read so far and still
+    # in play, in order (passed), and those not read yet, nearest last (ahead). The closer
+    # being read is at curr_pos = base + len(passed) in the delimiter list. Each delimiter
+    # that is dropped or read comes off the end of a list, so no list is copied or shifted.
+    base = stack_bottom or 0
+    passed = []
+    ahead = delimiters[base:]
+    ahead.reverse()
     star_bottom = stack_bottom
     underscore_bottom = stack_bottom
-    curr_pos = next_closer(stack_bottom, delimiters)
-    while curr_pos is not None:
-        closer = delimiters[curr_pos]
+    closer = next_closer(passed, ahead)
+    while closer is not None:
+        curr_pos = base + len(passed)
         bottom = star_bottom if closer.type[0] == '*' else underscore_bottom
-        open_pos = matching_opener(curr_pos, delimiters, bottom)
+        open_pos = matching_opener(passed, closer, 0 if bottom is None else bottom + 1 - base)
         if open_pos is not None:
-            opener = delimiters[open_pos]
+            opener = passed[open_pos]
             n = 2 if closer.number >= 2 and opener.number >= 2 else 1
             start = opener.end - n
             end = closer.start + n
@@ -147,28 +155,25 @@ def process_emphasis(string, stack_bottom, delimiters, matches):
             match.delimiter = string[start]
             matches.append(match)
             # remove all delimiters in between
-            del delimiters[open_pos + 1:curr_pos]
-            curr_pos -= curr_pos - open_pos - 1
+            del passed[open_pos + 1:]
             # remove appropriate number of chars from delimiters
             if not opener.remove(n, left=False):
-                delimiters.remove(opener)
-                curr_pos -= 1
+                passed.pop()
             if not closer.remove(n, left=True):
-                delimiters.remove(closer)
-                curr_pos -= 1
-            if curr_pos < 0:
-                curr_pos = 0
+                ahead.pop()
+                # read on from the delimiter before the closer
+                if passed:
+                    ahead.append(passed.pop())
         else:
             bottom = curr_pos - 1 if curr_pos > 1 else None
             if closer.type[0] == '*':
                 star_bottom = bottom
             else:
                 underscore_bottom = bottom
-            if not closer.open:
-                delimiters.remove(closer)
-            else:
-                curr_pos += 1
-        curr_pos = next_closer(curr_pos, delimiters)
+            ahead.pop()
+            if closer.open:
+                passed.append(closer)
+        closer = next_closer(passed, ahead)
     del delimiters[stack_bottom:]
 
 
@@ -365,23 +370,30 @@ def normalize_label(text):
     return ' '.join(text.split()).casefold()
 
 
-def next_closer(curr_pos, delimiters):
-    for i, delimiter in enumerate(delimiters[curr_pos:], start=curr_pos or 0):
+def next_closer(passed, ahead):
+    """
+    Moves the delimiters before the next closer from the end of ahead to passed,
+    and returns that closer, which stays at the end of ahead, or None.
+    """
+    while ahead:
+        delimiter = ahead[-1]
         if hasattr(delimiter, 'close') and delimiter.close:
-            return i
+            return delimiter
+        passed.append(ahead.pop())
     return None
 
 
-def matching_opener(curr_pos, delimiters, bottom):
-    if curr_pos > 0:
-        curr_delimiter = delimiters[curr_pos]
-        index = curr_pos - 1
-        for delimiter in delimiters[curr_pos - 1:bottom:-1]:
-            if (hasattr(delimiter, 'open')
-                    and delimiter.open
-                    and delimiter.closed_by(curr_delimiter)):
-                return index
-            index -= 1
+def matching_opener(passed, closer, lowest):
+    """
+    The index of the last delimiter in passed, from lowest on, that is an opener
+    closer closes, or None.
+    """
+    for index in range(len(passed) - 1, lowest - 1, -1):
+        delimiter = passed[index]
+        if (hasattr(delimiter, 'open')
+                and delimiter.open
+                and delimiter.closed_by(closer)):
+            return index
     return None
 
 
