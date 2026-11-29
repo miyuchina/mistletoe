@@ -71,6 +71,11 @@ def reset_tokens():
     _token_types = [globals()[cls_name] for cls_name in __all__]
 
 
+def _blank(line):
+    """A blank line holds only spaces and tabs before its line ending (CommonMark 2.1)."""
+    return line.strip(' \t\r\n') == ''
+
+
 class BlockToken(token.Token):
     """
     Base class for block-level tokens. Recursively parse inner tokens.
@@ -224,7 +229,7 @@ class SetextHeading(BlockToken):
     def __init__(self, lines):
         self.underline = lines.pop().rstrip()
         self.level = 1 if self.underline.endswith('=') else 2
-        content = '\n'.join([line.strip() for line in lines])
+        content = '\n'.join([line.strip(' \t\r\n') for line in lines])
         super().__init__(content, span_token.tokenize_inner)
 
     @classmethod
@@ -272,15 +277,15 @@ class Quote(BlockToken):
         # set booleans
         in_code_fence = CodeFence.start(line)
         in_block_code = BlockCode.start(line)
-        blank_line = line.strip() == ''
+        blank_line = _blank(line)
 
         # following lines
         next_line = lines.peek()
         breaking_tokens = [t for t in lines.token_types if hasattr(t, 'check_interrupts_paragraph') and not t == Quote]
         while (next_line is not None
-                and next_line.strip() != ''
+                and not _blank(next_line)
                 and not any(token_type.check_interrupts_paragraph(lines) for token_type in breaking_tokens)):
-            stripped = cls.convert_leading_tabs(next_line.lstrip())
+            stripped = cls.convert_leading_tabs(next_line.lstrip(' \t'))
             prepend = 0
             if stripped[0] == '>':
                 # has leader, not lazy continuation
@@ -290,7 +295,7 @@ class Quote(BlockToken):
                 stripped = stripped[prepend:]
                 in_code_fence = CodeFence.start(stripped)
                 in_block_code = BlockCode.start(stripped)
-                blank_line = stripped.strip() == ''
+                blank_line = _blank(stripped)
                 line_buffer.append(stripped)
             elif in_code_fence or in_block_code or blank_line:
                 # not paragraph continuation text
@@ -340,19 +345,19 @@ class Paragraph(BlockToken):
         return super().__new__(cls)
 
     def __init__(self, lines):
-        content = ''.join([line.lstrip() for line in lines]).strip()
+        content = ''.join([line.lstrip(' \t') for line in lines]).strip(' \t\r\n')
         super().__init__(content, span_token.tokenize_inner)
 
     @staticmethod
     def start(line):
-        return line.strip() != ''
+        return not _blank(line)
 
     @classmethod
     def read(cls, lines):
         line_buffer = [next(lines)]
         next_line = lines.peek()
         breaking_tokens = [t for t in lines.token_types if hasattr(t, 'check_interrupts_paragraph') and not t == ThematicBreak]
-        while (next_line is not None and next_line.strip() != ''):
+        while (next_line is not None and not _blank(next_line)):
             # check if a paragraph-breaking token starts on the next line.
             # (except ThematicBreak, because these can be confused with Setext underlines.)
             if any(token_type.check_interrupts_paragraph(lines) for token_type in breaking_tokens):
@@ -406,7 +411,7 @@ class BlockCode(BlockToken):
         line_buffer = []
         trailing_blanks = 0
         for line in lines:
-            if line.strip() == '':
+            if _blank(line):
                 line_buffer.append(line.lstrip(' ') if len(line) < 5 else line[4:])
                 trailing_blanks = trailing_blanks + 1 if line == '\n' else 0
                 continue
@@ -531,7 +536,7 @@ class List(BlockToken):
         marker_tuple = ListItem.parse_marker(lines.peek())
         if (marker_tuple is not None):
             _, _, leader, content = marker_tuple
-            if not content.strip() == '':
+            if not _blank(content):
                 return not leader[0].isdigit() or leader in ['1.', '1)']
         return False
 
@@ -585,7 +590,8 @@ class ListItem(BlockToken):
 
     repr_attributes = BlockToken.repr_attributes + ("leader", "indentation", "prepend", "loose")
     pattern = re.compile(r'( {0,3})([0-9]{1,9}[.)]|[+\-*])($|\s+)')
-    continuation_pattern = re.compile(r'([ \t]*)(\S.*\n|\n)')
+    # Content starts at the first character other than a space or tab (CommonMark 2.1).
+    continuation_pattern = re.compile(r'([ \t]*)([^ \t\n].*\n|\n)')
 
     def __init__(self, parse_buffer, indentation, prepend, leader, line_number=None):
         self.line_number = line_number
@@ -653,11 +659,11 @@ class ListItem(BlockToken):
         start_line = lines.line_number()
         next_line = lines.peek()
         indentation, prepend, leader, content = prev_marker if prev_marker else cls.parse_marker(line)
-        if content.strip() == '':
+        if _blank(content):
             # item starting with a blank line: look for the next non-blank line
             prepend = indentation + len(leader) + 1
             blanks = 1
-            while next_line is not None and next_line.strip() == '':
+            while next_line is not None and _blank(next_line):
                 blanks += 1
                 next(lines)
                 next_line = lines.peek()
@@ -876,7 +882,7 @@ class Footnote(BlockToken):
     def read(cls, lines):
         line_buffer = []
         next_line = lines.peek()
-        while next_line is not None and next_line.strip() != '':
+        while next_line is not None and not _blank(next_line):
             line_buffer.append(next(lines))
             next_line = lines.peek()
         string = ''.join(line_buffer)
@@ -1099,7 +1105,7 @@ class HtmlBlock(BlockToken):
 
     @classmethod
     def start(cls, line):
-        stripped = line.lstrip()
+        stripped = line.lstrip(' \t')
         if len(line) - len(stripped) >= 4:
             return False
         # rule 1: HTML tags designed to contain literal content, allow newlines in block
@@ -1149,7 +1155,7 @@ class HtmlBlock(BlockToken):
             if cls._end_cond is not None:
                 if cls._end_cond in line.casefold():
                     break
-            elif line.strip() == '':
+            elif _blank(line):
                 line_buffer.pop()
                 lines.backstep()
                 break
