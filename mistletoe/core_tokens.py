@@ -27,6 +27,9 @@ _code_matches: list[re.Match[str]] = []
 
 
 def find_core_tokens(string, root):
+    # InlineCode.find collects the code spans of the string scanned last.
+    global _code_matches
+    _code_matches = []
     delimiters = []
     matches = []
     escaped = False
