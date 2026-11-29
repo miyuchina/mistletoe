@@ -1,103 +1,239 @@
-import sys
+import ast
+import inspect
+import operator
+import re
 import types
-from unittest import SkipTest, TestCase
+from unittest import TestCase
 from unittest.mock import patch
 from mistletoe import core_tokens, markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
         is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
 
-
-def code_objects(module):
-    """The code objects of a module's functions and methods, nested ones too."""
-    found, todo = [], []
-    for value in vars(module).values():
-        if getattr(value, '__module__', None) != module.__name__:
-            continue
-        if isinstance(value, types.FunctionType):
-            todo.append(value.__code__)
-        elif isinstance(value, type):
-            todo.extend(f.__code__ for f in vars(value).values()
-                        if isinstance(f, types.FunctionType))
-    while todo:
-        code = todo.pop()
-        found.append(code)
-        todo.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
-    return found
+SEQUENCES = (str, list, tuple)
+COMPARE = {'Eq': operator.eq, 'NotEq': operator.ne, 'Lt': operator.lt,
+           'LtE': operator.le, 'Gt': operator.gt, 'GtE': operator.ge,
+           'Is': operator.is_, 'IsNot': operator.is_not,
+           'In': lambda a, b: a in b, 'NotIn': lambda a, b: a not in b}
 
 
-def lines_run(module, call):
-    """How many lines of `module` a call runs: the same count on every run."""
-    codes = code_objects(module)
-    count = 0
-    monitoring = getattr(sys, 'monitoring', None)
-    if monitoring is None:
-        # Python 3.11 has no sys.monitoring, and a tracer of its own would
-        # stop another one.
-        if sys.gettrace() is not None:
-            raise SkipTest('another tracer is running')
-        wanted = set(codes)
-
-        def trace(frame, event, arg):
-            nonlocal count
-            if frame.f_code not in wanted:
-                return None
-            if event == 'line':
-                count += 1
-            return trace
-
-        sys.settrace(trace)
-        try:
-            call()
-        finally:
-            sys.settrace(None)
-        return count
-
-    def line(code, number):
-        nonlocal count
-        count += 1
-
-    tool = next(tool for tool in range(6) if monitoring.get_tool(tool) is None)
-    monitoring.use_tool_id(tool, 'mistletoe test work count')
-    try:
-        monitoring.register_callback(tool, monitoring.events.LINE, line)
-        for code in codes:
-            monitoring.set_local_events(tool, code, monitoring.events.LINE)
-        call()
-    finally:
-        for code in codes:
-            monitoring.set_local_events(tool, code, 0)
-        monitoring.register_callback(tool, monitoring.events.LINE, None)
-        monitoring.free_tool_id(tool)
-    return count
+def size(value):
+    return len(value) if isinstance(value, SEQUENCES) else 0
 
 
-class CountedPattern:
-    """A compiled pattern that counts the characters its calls are handed."""
+def popped(items, args):
+    # list.pop moves the items after the one it takes; `items` has lost it.
+    at = operator.index(args[0]) % (len(items) + 1) if args else len(items)
+    return len(items) - at + 1
 
-    def __init__(self, pattern):
-        self.pattern = pattern
-        self.offered = 0
 
-    def __getattr__(self, name):
-        # Whichever of search, match and finditer core_tokens calls: all three
-        # take the string and the range to look in.
-        method = getattr(self.pattern, name)
+# What each built-in that core_tokens calls costs: the most elements it can
+# read, copy or move, given its receiver r, its arguments a and its result x.
+# A built-in missing here stops the count with a KeyError that names it.
+PRICES = {
+    len: lambda r, a, x: 1, ord: lambda r, a, x: 1, hasattr: lambda r, a, x: 1,
+    iter: lambda r, a, x: 1, next: lambda r, a, x: 1, range: lambda r, a, x: 1,
+    enumerate: lambda r, a, x: 1, repr: lambda r, a, x: len(x),
+    (list, 'append'): lambda r, a, x: 1,
+    (list, 'pop'): lambda r, a, x: popped(r, a),
+    (list, 'remove'): lambda r, a, x: len(r) + 1,
+    (str, 'strip'): lambda r, a, x: len(r),
+    (str, 'split'): lambda r, a, x: len(r),
+    (str, 'casefold'): lambda r, a, x: len(r),
+    (str, 'startswith'): lambda r, a, x: max(map(len, a[0] if isinstance(a[0], tuple) else [a[0]])),
+    (str, 'join'): lambda r, a, x: len(x),
+    (str, 'format'): lambda r, a, x: len(x),
+    (dict, 'get'): lambda r, a, x: max(1, size(a[0])),
+    (re.Match, 'start'): lambda r, a, x: 1,
+    (re.Match, 'end'): lambda r, a, x: 1,
+    # A search or match reads from where it starts to the end of its match, or
+    # of the string when there is none; finditer's are counted as they run.
+    (re.Pattern, 'search'): lambda r, a, x: (x.end() if x else len(a[0])) - (a[1] if a[1:] else 0),
+    (re.Pattern, 'match'): lambda r, a, x: (x.end() if x else len(a[0])) - (a[1] if a[1:] else 0),
+    (re.Pattern, 'finditer'): lambda r, a, x: 0,
+}
 
-        def counted(string, pos=0, endpos=sys.maxsize):
-            self.offered += len(string[pos:endpos])
-            return method(string, pos, endpos)
 
-        return counted
+class Work:
+    """The operations the rewritten core_tokens reports, counted."""
+
+    def __init__(self, codes):
+        self.codes = codes
+        self.count = 0
+
+    def step(self):
+        self.count += 1
+
+    def sliced(self, value, index):
+        # A slice copies what it returns, unless that is the value itself.
+        result = value[index]
+        self.count += 0 if result is value else len(result)
+        return result
+
+    def built(self, value):
+        self.count += size(value)
+        return value
+
+    def compare(self, left, op, right):
+        if op in ('In', 'NotIn'):
+            # A set or dict hashes the item; a sequence is searched in full.
+            self.count += max(1, size(left)) if isinstance(right, (set, frozenset, dict)) else len(right)
+        elif op not in ('Is', 'IsNot') and isinstance(left, SEQUENCES) and isinstance(right, SEQUENCES):
+            self.count += min(len(left), len(right))
+        return COMPARE[op](left, right)
+
+    def delete(self, items, index):
+        # del removes the items it names and moves the ones after them.
+        span = range(*index.indices(len(items))) if isinstance(index, slice) else [index % len(items)]
+        self.count += len(items) - span[0] if span else 0
+        del items[index]
+
+    def assign(self, items, index, value):
+        # A slice assignment writes its new items and moves the ones after it.
+        value = list(value)
+        self.count += len(items) - index.indices(len(items))[0] + len(value)
+        items[index] = value
+
+    def number(self, value):
+        return operator.index(value)
+
+    def each(self, iterable):
+        for item in iterable:
+            self.count += 1
+            yield item
+
+    def searched(self, matches, string, pos=0):
+        for match in matches:
+            self.count += match.end() - pos
+            pos = match.end()
+            yield match
+        self.count += len(string) - pos
+
+    def call(self, function, *args, **kwargs):
+        result = function(*args, **kwargs)
+        code = getattr(getattr(function, '__func__', function), '__code__', None)
+        if code in self.codes or function in (core_tokens.Delimiter, core_tokens.MatchObj):
+            # Python code of core_tokens: its own statements are counted.
+            self.count += 1
+            return result
+        receiver = getattr(function, '__self__', None)
+        key = function if receiver is None or isinstance(receiver, types.ModuleType) \
+            else (type(receiver), function.__name__)
+        self.count += PRICES[key](receiver, args, result)
+        return self.searched(result, *args) if key == (re.Pattern, 'finditer') else result
+
+
+def at(node, new):
+    # On the first line of `node` only: CPython puts an attribute's load on
+    # its last line, and the rewritten code must report the lines it did.
+    new.lineno = new.end_lineno = node.lineno
+    new.col_offset = new.end_col_offset = node.col_offset
+    return new
+
+
+def hook(name, node, *args):
+    function = at(node, ast.Attribute(at(node, ast.Name('_work', ast.Load())), name, ast.Load()))
+    return at(node, ast.Call(function, list(args), []))
+
+
+def as_slice(node):
+    parts = [part or at(node, ast.Constant(None)) for part in (node.lower, node.upper, node.step)]
+    return at(node, ast.Call(at(node, ast.Name('slice', ast.Load())), parts, []))
+
+
+class Priced(ast.NodeTransformer):
+    """Rewrite core_tokens so that each statement that runs, and each
+    operation in it, reports to `_work`."""
+
+    def generic_visit(self, node):
+        assert not isinstance(node, ast.Starred), 'no price for unpacking'
+        super().generic_visit(node)
+        for field, value in ast.iter_fields(node):
+            if value and isinstance(value, list) and isinstance(value[0], ast.stmt) \
+                    and not isinstance(node, (ast.Module, ast.ClassDef)):
+                # A docstring runs nothing, so it is not a step.
+                setattr(node, field, [s for statement in value for s in (
+                    [statement] if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant)
+                    else [at(statement, ast.Expr(hook('step', statement))), statement])])
+        return node
+
+    def visit_Subscript(self, node):
+        self.generic_visit(node)
+        if isinstance(node.slice, ast.Slice) and isinstance(node.ctx, ast.Load):
+            return hook('sliced', node, node.value, as_slice(node.slice))
+        return node
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        stored = [t for t in node.targets if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Slice)]
+        if not stored:
+            return node
+        assert node.targets == stored[:1], 'no price for assigning a slice among other targets'
+        return at(node, ast.Expr(hook('assign', node, stored[0].value, as_slice(stored[0].slice), node.value)))
+
+    def visit_Delete(self, node):
+        self.generic_visit(node)
+        return [ast.copy_location(ast.Delete([target]), node) if not isinstance(target, ast.Subscript)
+                else at(node, ast.Expr(hook('delete', node, target.value, as_slice(target.slice)
+                                            if isinstance(target.slice, ast.Slice) else target.slice)))
+                for target in node.targets]
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        assert len(node.ops) == 1, 'no price for a chained comparison'
+        return hook('compare', node, node.left, at(node, ast.Constant(type(node.ops[0]).__name__)),
+                    node.comparators[0])
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        return hook('built', node, node)
+
+    visit_JoinedStr = visit_BinOp
+
+    def visit_AugAssign(self, node):
+        self.generic_visit(node)
+        assert not isinstance(getattr(node.target, 'slice', None), ast.Slice), 'no price for this assignment'
+        node.value = hook('number', node.value, node.value)
+        return node
+
+    def visit_comprehension(self, node):
+        self.generic_visit(node)
+        node.iter = hook('each', node.iter, node.iter)
+        return node
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        call = hook('call', node, node.func, *node.args)
+        call.keywords = node.keywords
+        return call
 
 
 def work_of(source):
-    """The work of rendering `source`, counted rather than timed: the lines of
-    core_tokens that run, and the characters handed to its code span pattern,
-    which a search from every closing bracket made quadratic before 2d404e2."""
-    counted = CountedPattern(core_tokens.code_pattern)
-    with patch.object(core_tokens, 'code_pattern', counted):
-        lines = lines_run(core_tokens, lambda: markdown(source))
-    return lines + counted.offered
+    """The operations core_tokens performs to render `source`: one for each of
+    its statements that runs, and for each operation in them whose cost grows
+    with its operands, the most elements that operation can read, copy or
+    move, whether in Python or in C."""
+    tree = ast.fix_missing_locations(Priced().visit(ast.parse(inspect.getsource(core_tokens))))
+    todo, priced = [compile(tree, core_tokens.__file__, 'exec')], {}
+    while todo:
+        for const in todo.pop().co_consts:
+            if isinstance(const, types.CodeType):
+                priced[const.co_name, const.co_firstlineno] = const
+                todo.append(const)
+    functions = [f for value in vars(core_tokens).values()
+                 if getattr(value, '__module__', None) == core_tokens.__name__
+                 for f in (vars(value).values() if isinstance(value, type) else [value])
+                 if isinstance(f, types.FunctionType)]
+    originals = [f.__code__ for f in functions]
+    work = Work(set(priced.values()))
+    try:
+        for f, code in zip(functions, originals):
+            f.__code__ = priced[code.co_name, code.co_firstlineno]
+        with patch.object(core_tokens, '_work', work, create=True):
+            markdown(source)
+    finally:
+        for f, code in zip(functions, originals):
+            f.__code__ = code
+    return work.count
 
 
 class TestCoreTokens(TestCase):
