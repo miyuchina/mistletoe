@@ -20,9 +20,14 @@ class CountedList(list):
         return item
 
     def __delitem__(self, index):
-        # Every item after the ones deleted moves down.
-        stop = index.indices(len(self))[1] if isinstance(index, slice) else index % len(self) + 1
-        self.moved += len(self) - stop
+        # Every item after the ones deleted moves down; an empty slice moves none.
+        if isinstance(index, slice):
+            start, stop = index.indices(len(self))[:2]
+        else:
+            start = index % len(self)
+            stop = start + 1
+        if stop > start:
+            self.moved += len(self) - stop
         super().__delitem__(index)
 
     def remove(self, value):
