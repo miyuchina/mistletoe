@@ -15,14 +15,19 @@ class TestXWiki20Renderer(BaseRendererTest):
         self.renderer.__enter__()
         self.addCleanup(self.renderer.__exit__, None, None, None)
         self.sampleOutputExtension = 'xwiki20'
+        # Seeded, so every run of the suite tests the same strings.
+        self.random = random.Random(0)
 
     def genRandomString(self, n, hasWhitespace=False):
         source = string.ascii_letters + string.digits
         if hasWhitespace:
             source = source + ' \t'
 
-        result = ''.join(random.SystemRandom().choice(source) for _ in range(n))
+        result = ''.join(self.random.choice(source) for _ in range(n))
         return result
+
+    def test_random_strings_are_the_same_on_every_run(self):
+        self.assertEqual(self.genRandomString(8), '2yW4Acq9')
 
     def textFormatTest(self, inputTemplate, outputTemplate):
         input = self.genRandomString(80, False)

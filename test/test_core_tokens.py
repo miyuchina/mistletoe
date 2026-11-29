@@ -1,19 +1,117 @@
-from unittest import TestCase
-from time import perf_counter
-from mistletoe import markdown
+import sys
+import types
+from unittest import SkipTest, TestCase
+from unittest.mock import patch
+from mistletoe import core_tokens, markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
         is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
 
 
+def code_objects(module):
+    """The code objects of a module's functions and methods, nested ones too."""
+    found, todo = [], []
+    for value in vars(module).values():
+        if getattr(value, '__module__', None) != module.__name__:
+            continue
+        if isinstance(value, types.FunctionType):
+            todo.append(value.__code__)
+        elif isinstance(value, type):
+            todo.extend(f.__code__ for f in vars(value).values()
+                        if isinstance(f, types.FunctionType))
+    while todo:
+        code = todo.pop()
+        found.append(code)
+        todo.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
+    return found
+
+
+def lines_run(module, call):
+    """How many lines of `module` a call runs: the same count on every run."""
+    codes = code_objects(module)
+    count = 0
+    monitoring = getattr(sys, 'monitoring', None)
+    if monitoring is None:
+        # Python 3.11 has no sys.monitoring, and a tracer of its own would
+        # stop another one.
+        if sys.gettrace() is not None:
+            raise SkipTest('another tracer is running')
+        wanted = set(codes)
+
+        def trace(frame, event, arg):
+            nonlocal count
+            if frame.f_code not in wanted:
+                return None
+            if event == 'line':
+                count += 1
+            return trace
+
+        sys.settrace(trace)
+        try:
+            call()
+        finally:
+            sys.settrace(None)
+        return count
+
+    def line(code, number):
+        nonlocal count
+        count += 1
+
+    tool = next(tool for tool in range(6) if monitoring.get_tool(tool) is None)
+    monitoring.use_tool_id(tool, 'mistletoe test work count')
+    try:
+        monitoring.register_callback(tool, monitoring.events.LINE, line)
+        for code in codes:
+            monitoring.set_local_events(tool, code, monitoring.events.LINE)
+        call()
+    finally:
+        for code in codes:
+            monitoring.set_local_events(tool, code, 0)
+        monitoring.register_callback(tool, monitoring.events.LINE, None)
+        monitoring.free_tool_id(tool)
+    return count
+
+
+class CountedPattern:
+    """A compiled pattern that counts the characters its calls are handed."""
+
+    def __init__(self, pattern):
+        self.pattern = pattern
+        self.offered = 0
+
+    def __getattr__(self, name):
+        # Whichever of search, match and finditer core_tokens calls: all three
+        # take the string and the range to look in.
+        method = getattr(self.pattern, name)
+
+        def counted(string, pos=0, endpos=sys.maxsize):
+            self.offered += len(string[pos:endpos])
+            return method(string, pos, endpos)
+
+        return counted
+
+
+def work_of(source):
+    """The work of rendering `source`, counted rather than timed: the lines of
+    core_tokens that run, and the characters handed to its code span pattern,
+    which a search from every closing bracket made quadratic before 2d404e2."""
+    counted = CountedPattern(core_tokens.code_pattern)
+    with patch.object(core_tokens, 'code_pattern', counted):
+        lines = lines_run(core_tokens, lambda: markdown(source))
+    return lines + counted.offered
+
+
 class TestCoreTokens(TestCase):
-    def test_balanced_brackets_complete_promptly(self):
-        source = '[' * 31000 + ']' * 31000
+    def test_balanced_brackets_take_linear_work(self):
+        # Doubling the brackets doubles the work; a quadratic parse would
+        # quadruple it.
         for reference in ('', '\n\n[ref]: /url\n'):
             with self.subTest(reference=bool(reference)):
-                start = perf_counter()
-                rendered = markdown(source + reference)
-                self.assertLess(perf_counter() - start, 5)
-                self.assertEqual(rendered, '<p>{}</p>\n'.format(source))
+                small, large = (work_of('[' * n + ']' * n + reference)
+                                for n in (1000, 2000))
+                self.assertLess(large, 3 * small)
+                source = '[' * 31000 + ']' * 31000
+                self.assertEqual(markdown(source + reference),
+                                 '<p>{}</p>\n'.format(source))
 
     def test_reference_links_with_nested_brackets(self):
         source = '[ref] [[ref]] [a][ref] [ref][]\n\n[ref]: /url\n'
