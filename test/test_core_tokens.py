@@ -56,8 +56,9 @@ PRICES = {
 class Work:
     """The operations the rewritten core_tokens reports, counted."""
 
-    def __init__(self, codes):
+    def __init__(self, codes, classes):
         self.codes = codes
+        self.classes = classes
         self.count = 0
 
     def step(self):
@@ -111,7 +112,7 @@ class Work:
     def call(self, function, *args, **kwargs):
         result = function(*args, **kwargs)
         code = getattr(getattr(function, '__func__', function), '__code__', None)
-        if code in self.codes or function in (core_tokens.Delimiter, core_tokens.MatchObj):
+        if code in self.codes or function in self.classes:
             # Python code of core_tokens: its own statements are counted.
             self.count += 1
             return result
@@ -227,12 +228,13 @@ def work_of(source):
             if isinstance(const, types.CodeType):
                 priced[const.co_name, const.co_firstlineno] = const
                 todo.append(const)
-    functions = [f for value in vars(core_tokens).values()
-                 if getattr(value, '__module__', None) == core_tokens.__name__
+    owned = [value for value in vars(core_tokens).values()
+             if getattr(value, '__module__', None) == core_tokens.__name__]
+    functions = [f for value in owned
                  for f in (vars(value).values() if isinstance(value, type) else [value])
                  if isinstance(f, types.FunctionType)]
     originals = [f.__code__ for f in functions]
-    work = Work(set(priced.values()))
+    work = Work(set(priced.values()), {value for value in owned if isinstance(value, type)})
     try:
         for f, code in zip(functions, originals):
             f.__code__ = priced[code.co_name, code.co_firstlineno]
