@@ -77,6 +77,16 @@ class TestQuote(unittest.TestCase):
             token = next(iter(block_token.tokenize(['> line 1\n', 'line 2\n'])))
             self.assertIsInstance(token, block_token.Quote)
 
+    def test_lazy_lines_make_no_table(self):
+        # A lazy continuation line is paragraph text (CommonMark 5.1), so it is
+        # neither row of a table. A table inside the quote still interrupts it.
+        lazy = '<blockquote>\n<p>a\n| x | y |\n| - | - |</p>\n</blockquote>\n'
+        self.assertEqual(markdown('> a\n| x | y |\n| - | - |\n'), lazy)
+        self.assertEqual(markdown('> a\n| x | y |\n> | - | - |\n'), lazy)
+        quote, = block_token.tokenize(['> a\n', '> | x | y |\n', '> | - | - |\n'])
+        self.assertEqual([type(t) for t in quote.children],
+                         [block_token.Paragraph, block_token.Table])
+
 
 class TestCodeFence(TestToken):
     def test_match_fenced_code(self):
@@ -351,6 +361,14 @@ class TestListItem(unittest.TestCase):
         self.assertEqual(' indented code\n', tokens[0].children[0].children[0].children[0].content)
         self.assertIsInstance(tokens[0].children[0].children[1], block_token.Paragraph)
         self.assertIsInstance(tokens[0].children[0].children[2], block_token.BlockCode)
+
+    def test_lazy_lines_make_no_table(self):
+        # As in a quote: lazy lines are paragraph text, an indented table is not.
+        self.assertEqual(markdown('- a\n| x | y |\n| - | - |\n'),
+                         '<ul>\n<li>a\n| x | y |\n| - | - |</li>\n</ul>\n')
+        item, = block_token.tokenize(['- a\n', '  | x | y |\n', '  | - | - |\n'])[0].children
+        self.assertEqual([type(t) for t in item.children],
+                         [block_token.Paragraph, block_token.Table])
 
 
 class TestList(unittest.TestCase):
