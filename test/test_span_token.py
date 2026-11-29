@@ -2,6 +2,7 @@ import sys
 import unittest
 from unittest.mock import ANY, Mock, call, patch
 from mistletoe import markdown, span_token, span_tokenizer
+from test.test_core_tokens import work_of
 
 
 class TestBranchToken(unittest.TestCase):
@@ -248,21 +249,24 @@ class TestNesting(unittest.TestCase):
                 self.assertTrue(all(inner.parent is outer for outer, inner in zip(chain, chain[1:])))
 
     def test_nesting_takes_no_quadratic_work(self):
-        # A binary search per token makes the work at 2n about 2.3 times that at n;
-        # walking down every level for every token would make it 4 times.
+        # The operations of the span tokenizer and the span tokens: work_of always
+        # counts core_tokens, so its count alone is taken away. A binary search per
+        # token makes them about 2.1 times as many at 2n as at n. Walking down every
+        # level for every token, or copying the chain of last children for every
+        # sibling, makes them 3 to 3.9 times as many.
         def work(source):
-            with patch('mistletoe.span_tokenizer.relation', wraps=span_tokenizer.relation) as relation:
-                span_token.tokenize_inner(source)
-            return relation.call_count
+            return work_of(source, span_tokenizer, span_token) - work_of(source)
 
         shapes = [
             ('nested', lambda n: '*a ' * n + 'b' + ' a*' * n),
-            ('siblings in the innermost', lambda n: '*a ' * n + ' '.join(['`b`'] * n) + ' a*' * n),
+            ('siblings in the innermost', lambda n: '*a ' * n + ' '.join(['`b`'] * (4 * n)) + ' a*' * n),
+            ('images', lambda n: '![' * n + 'b' + '](c)' * n),
         ]
         n = 100
         for name, shape in shapes:
             with self.subTest(name):
-                self.assertLess(work(shape(2 * n)), 3 * work(shape(n)))
+                small, large = (work(shape(size)) for size in (n, 2 * n))
+                self.assertLess(large, 2.5 * small)
 
     def test_children_are_made_before_their_parent(self):
         made = Mock()
