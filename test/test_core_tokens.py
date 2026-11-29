@@ -1,11 +1,35 @@
 from unittest import TestCase
+from unittest.mock import patch
 from time import perf_counter
-from mistletoe import markdown
-from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
-        is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
+from mistletoe import Document, core_tokens, markdown, span_token
+from mistletoe.core_tokens import (MatchObj, Delimiter, find_core_tokens, follows,
+        shift_whitespace, is_control_char, deactivate_delimiters, preceded_by,
+        succeeded_by)
+from mistletoe.html_renderer import HtmlRenderer
+
+
+class Code(span_token.InlineCode):
+    pass
+
+
+class CodeExtraRenderer(HtmlRenderer):
+    """Renders inline code through an extra InlineCode subclass, which
+    add_token places before CoreTokens."""
+
+    def __init__(self):
+        super().__init__(Code)
+        span_token.remove_token(span_token.InlineCode)
+
+    def render_code(self, token):
+        return self.render_inline_code(token)
 
 
 class TestCoreTokens(TestCase):
+    def setUp(self):
+        # Code spans that a broken test here leaves must not reach the next test.
+        self.addCleanup(setattr, core_tokens, '_code_matches_source', None)
+        self.addCleanup(setattr, core_tokens, '_code_matches', [])
+
     def test_balanced_brackets_complete_promptly(self):
         source = '[' * 31000 + ']' * 31000
         for reference in ('', '\n\n[ref]: /url\n'):
@@ -36,6 +60,59 @@ class TestCoreTokens(TestCase):
             markdown('[x](u`v) `good`'),
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
+
+    def test_code_spans_do_not_outlive_a_render_without_inline_code(self):
+        class NoInlineCode(HtmlRenderer):
+            def __init__(self):
+                super().__init__()
+                span_token.remove_token(span_token.InlineCode)
+
+        with NoInlineCode() as renderer:
+            self.assertEqual(renderer.render(Document('`stale code` here\n')),
+                             '<p>`stale code` here</p>\n')
+        self.assertEqual(markdown('plain text that is long enough\n'),
+                         '<p>plain text that is long enough</p>\n')
+
+    def test_a_direct_call_leaves_no_code_spans_for_the_next_render(self):
+        find_core_tokens('`direct` call', None)
+        self.assertEqual(markdown('plain text that is long enough\n'),
+                         '<p>plain text that is long enough</p>\n')
+
+    def test_an_inline_code_extra_finds_the_spans_of_its_own_string(self):
+        with CodeExtraRenderer() as renderer:
+            self.assertEqual(
+                renderer.render(Document('`one` x\n\nplain text that is long enough\n')),
+                '<p><code>one</code> x</p>\n<p>plain text that is long enough</p>\n',
+            )
+
+    def test_an_inline_code_extra_reads_no_scan_of_another_document(self):
+        # The same paragraph scans differently under another document's
+        # link definitions.
+        paragraph = '[x][a`b] `c`\n'
+        with CodeExtraRenderer() as renderer:
+            alone = renderer.render(Document(paragraph))
+        with CodeExtraRenderer() as renderer:
+            renderer.render(Document(paragraph + '\n[a`b]: /u\n'))
+            self.assertEqual(renderer.render(Document(paragraph)), alone)
+
+    def test_each_string_is_scanned_once(self):
+        with patch.object(core_tokens, 'find_core_tokens',
+                          wraps=core_tokens.find_core_tokens) as scan:
+            markdown('`a` *b*\n\n`c`\n')
+        self.assertEqual(scan.call_count, 2)
+
+    def test_code_spans_are_found_without_core_tokens(self):
+        class NoCoreTokens(HtmlRenderer):
+            def __init__(self):
+                super().__init__()
+                span_token.remove_token(span_token.CoreTokens)
+
+        find_core_tokens('`direct` call', None)
+        with NoCoreTokens() as renderer:
+            self.assertEqual(renderer.render(Document('plain text that is long enough\n')),
+                             '<p>plain text that is long enough</p>\n')
+            self.assertEqual(renderer.render(Document('`one` *x*\n\n`one` *x*\n')),
+                             '<p><code>one</code> *x*</p>\n<p><code>one</code> *x*</p>\n')
 
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))

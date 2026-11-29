@@ -24,9 +24,15 @@ code_pattern = re.compile(r"(?<!\\|`)(?:\\\\)*(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.D
 
 
 _code_matches: list[re.Match[str]] = []
+# The string and root node of the scan that found _code_matches.
+_code_matches_source: tuple[str, object] | None = None
 
 
 def find_core_tokens(string, root):
+    # InlineCode.find collects the code spans of the string scanned last.
+    global _code_matches, _code_matches_source
+    _code_matches = []
+    _code_matches_source = (string, root)
     delimiters = []
     matches = []
     escaped = False
