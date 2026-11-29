@@ -1,6 +1,8 @@
+import sys
 import unittest
-from unittest.mock import patch
-from mistletoe import span_token
+from unittest.mock import ANY, Mock, call, patch
+from mistletoe import markdown, span_token, span_tokenizer
+from test.test_core_tokens import work_of
 
 
 class TestBranchToken(unittest.TestCase):
@@ -214,6 +216,113 @@ class TestParent(unittest.TestCase):
         token, = span_token.tokenize_inner('**some text**')
         self.assertIsInstance(token.children[0], span_token.RawText)
         self.assertEqual(token.children[0].parent, token)
+
+
+class TestNesting(unittest.TestCase):
+    @staticmethod
+    def _chain(token):
+        """The token, then each span token nested in the one before it."""
+        chain = []
+        while token is not None:
+            chain.append(token)
+            token = next((child for child in token.children
+                          if not isinstance(child, span_token.RawText)), None)
+        return chain
+
+    def test_nesting_deeper_than_the_recursion_limit(self):
+        # At two stack frames a level, a recursive descent fails well before this depth.
+        n = sys.getrecursionlimit()
+        nested_text = [['a ', ' a']] * (n - 1) + [['a b a']]
+        cases = [
+            ('*a ' * n + 'b' + ' a*' * n, span_token.Emphasis, nested_text),
+            ('_a ' * n + 'b' + ' a_' * n, span_token.Emphasis, nested_text),
+            ('**a ' * n + 'b' + ' a**' * n, span_token.Strong, nested_text),
+            ('![' * n + 'b' + '](c)' * n, span_token.Image, [[]] * (n - 1) + [['b']]),
+        ]
+        for source, token_type, text in cases:
+            with self.subTest(source=source[:4]):
+                token, = span_token.tokenize_inner(source)
+                chain = self._chain(token)
+                self.assertEqual([type(t) for t in chain], [token_type] * n)
+                self.assertEqual([[c.content for c in t.children if isinstance(c, span_token.RawText)]
+                                  for t in chain], text)
+                self.assertTrue(all(inner.parent is outer for outer, inner in zip(chain, chain[1:])))
+
+    def test_nesting_takes_no_quadratic_work(self):
+        # The operations of the span tokenizer and the span tokens: work_of always
+        # counts core_tokens, so its count alone is taken away. A binary search per
+        # token makes them about 2.1 times as many at 2n as at n. Walking down every
+        # level for every token, or copying the chain of last children for every
+        # sibling, makes them 3 to 3.9 times as many.
+        def work(source):
+            return work_of(source, span_tokenizer, span_token) - work_of(source)
+
+        shapes = [
+            ('nested', lambda n: '*a ' * n + 'b' + ' a*' * n),
+            ('siblings in the innermost', lambda n: '*a ' * n + ' '.join(['`b`'] * (4 * n)) + ' a*' * n),
+            ('images', lambda n: '![' * n + 'b' + '](c)' * n),
+        ]
+        n = 100
+        for name, shape in shapes:
+            with self.subTest(name):
+                small, large = (work(shape(size)) for size in (n, 2 * n))
+                self.assertLess(large, 2.5 * small)
+
+    def test_children_are_made_before_their_parent(self):
+        made = Mock()
+        self.addCleanup(span_token._token_types.__setitem__, -1, span_token.RawText)
+        span_token._token_types[-1] = made.RawText
+        with patch('mistletoe.span_token.Emphasis', made.Emphasis), patch('mistletoe.span_token.Strong', made.Strong):
+            span_token.tokenize_inner('*a **b** c* d')
+        self.assertEqual(made.mock_calls, [call.RawText('a '), call.RawText('b'), call.Strong(ANY),
+                                           call.RawText(' c'), call.Emphasis(ANY), call.RawText(' d')])
+
+    def test_tokens_go_where_a_recursive_descent_put_them(self):
+        cases = [
+            # at the top, in place of a token it overlaps or nowhere
+            ('*a <http://x.org*>', '*a <a href="http://x.org*">http://x.org*</a>'),
+            ('`a <http://x.org` b>', '<code>a &lt;http://x.org</code> b&gt;'),
+            # after the last child, below the outermost token and below its child
+            ('*a `b` `c` **d `e` f** g*',
+             '<em>a <code>b</code> <code>c</code> <strong>d <code>e</code> f</strong> g</em>'),
+            ('*a **b `c` `d`** e*', '<em>a <strong>b <code>c</code> <code>d</code></strong> e</em>'),
+            # nowhere, inside a token that takes no children
+            ('**a `b <c>` d**', '<strong>a <code>b &lt;c&gt;</code> d</strong>'),
+            # in place of a child it overlaps, which has lower precedence
+            ('~~x *a <http://x.org*> y~~', '<del>x *a <a href="http://x.org*">http://x.org*</a> y</del>'),
+            # nowhere, overlapping a child of the same precedence
+            ('*a `<http://x.org`>` b*', '<em>a <code>&lt;http://x.org</code>&gt;` b</em>'),
+        ]
+        for source, html in cases:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source + '\n'), '<p>{}</p>\n'.format(html))
+
+    def test_parse_tokens(self):
+        string = '~~a <http://x\\*y>~~'
+
+        def parse_token(token_type):
+            m = next(iter(token_type.find(string)))
+            return span_tokenizer.ParseToken(m.start(), m.end(), m, string, token_type, span_token.RawText)
+
+        strikethrough, link, escape = (parse_token(span_token.Strikethrough), parse_token(span_token.AutoLink),
+                                       parse_token(span_token.EscapeSequence))
+        strikethrough.append_child(link)
+        # The escape is inside the link, which takes no children, so it goes nowhere.
+        strikethrough.append_child(escape)
+        self.assertEqual(repr(strikethrough),
+                         "<ParseToken span=(0,19) parse_span=(2,17) cls='Strikethrough' children="
+                         "[<ParseToken span=(4,17) parse_span=(5,16) cls='AutoLink' children=[]>]>")
+        token = strikethrough.make()
+        self.assertIsInstance(token, span_token.Strikethrough)
+        text, inner = token.children
+        self.assertEqual(text.content, 'a ')
+        self.assertIsInstance(inner, span_token.AutoLink)
+        self.assertEqual(inner.target, 'http://x\\*y')
+        self.assertIs(inner.parent, token)
+        leaf = link.make()
+        self.assertIsInstance(leaf, span_token.AutoLink)
+        self.assertEqual(leaf.target, 'http://x\\*y')
+        self.assertIsNone(leaf.parent)
 
 
 class TestHtmlSpan(unittest.TestCase):
