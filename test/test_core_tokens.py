@@ -2,7 +2,7 @@ import sys
 import types
 from unittest import SkipTest, TestCase
 from unittest.mock import patch
-from mistletoe import core_tokens, markdown
+from mistletoe import block_token, core_tokens, markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
         is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
 
@@ -90,14 +90,54 @@ class CountedPattern:
         return counted
 
 
+class CountedStr(str):
+    """A string that counts the characters its slices copy."""
+
+    copied = 0
+
+    def __getitem__(self, index):
+        item = super().__getitem__(index)
+        if isinstance(index, slice):
+            self.copied += len(item)
+        return item
+
+
 def work_of(source):
     """The work of rendering `source`, counted rather than timed: the lines of
-    core_tokens that run, and the characters handed to its code span pattern,
-    which a search from every closing bracket made quadratic before 2d404e2."""
+    core_tokens that run, the characters handed to its code span pattern,
+    which a search from every closing bracket made quadratic before 2d404e2,
+    and the characters copied by slicing the strings find_link_image and
+    Footnote.match_reference are handed, which a copy of the rest of the
+    string at every link or definition made quadratic in C rather than in
+    counted lines."""
     counted = CountedPattern(core_tokens.code_pattern)
-    with patch.object(core_tokens, 'code_pattern', counted):
-        lines = lines_run(core_tokens, lambda: markdown(source))
-    return lines + counted.offered
+    handed = {}
+    real_link = core_tokens.find_link_image
+    real_reference = block_token.Footnote.match_reference.__func__
+
+    def counting(string):
+        # One counting copy of each string, made once rather than per call.
+        if string not in handed:
+            handed[string] = CountedStr(string)
+        return handed[string]
+
+    def find_link_image(string, *rest):
+        return real_link(counting(string), *rest)
+
+    def match_reference(cls, string, offset):
+        return real_reference(cls, counting(string), offset)
+
+    def render():
+        # Patched here, inside the count: lines_run reads the module's
+        # functions when it starts, and must find the real find_link_image.
+        with patch.object(core_tokens, 'code_pattern', counted), \
+                patch.object(core_tokens, 'find_link_image', find_link_image), \
+                patch.object(block_token.Footnote, 'match_reference',
+                             classmethod(match_reference)):
+            markdown(source)
+
+    lines = lines_run(core_tokens, render)
+    return lines + counted.offered + sum(s.copied for s in handed.values())
 
 
 class TestCoreTokens(TestCase):
@@ -112,6 +152,37 @@ class TestCoreTokens(TestCase):
                 source = '[' * 31000 + ']' * 31000
                 self.assertEqual(markdown(source + reference),
                                  '<p>{}</p>\n'.format(source))
+
+    def test_links_take_linear_work(self):
+        # A link's destination, title and label are read where they stand in
+        # the string. Copying the rest of the string for each link would
+        # quadruple the work as `n` doubles.
+        n = 1000
+        reference = '\n\n[b]: /u\n'
+        for link, html in (('[a](b)', '<a href="b">a</a>'),
+                           ('[a](<b>)', '<a href="b">a</a>'),
+                           ('[a](b "t")', '<a href="b" title="t">a</a>'),
+                           ('[a][b]', '<a href="/u">a</a>')):
+            with self.subTest(link=link):
+                small, large = (work_of(link * size + reference)
+                                for size in (n, 2 * n))
+                self.assertLess(large, 3 * small)
+                self.assertEqual(markdown(link * n + reference),
+                                 '<p>{}</p>\n'.format(html * n))
+
+    def test_link_reference_definitions_take_linear_work(self):
+        # The same for the label, destination and title of each definition,
+        # which is read from the string of the whole run of definitions.
+        n = 1000
+        for definition, attributes in (('[a]: b\n', 'href="b"'),
+                                       ('[a]: <b> "t"\n', 'href="b" title="t"'),
+                                       ("[a]:\n  b\n  'c'\n", 'href="b" title="c"')):
+            with self.subTest(definition=definition):
+                small, large = (work_of(definition * size + '\n[a]\n')
+                                for size in (n, 2 * n))
+                self.assertLess(large, 3 * small)
+                self.assertEqual(markdown(definition * n + '\n[a]\n'),
+                                 '<p><a {}>a</a></p>\n'.format(attributes))
 
     def test_reference_links_with_nested_brackets(self):
         source = '[ref] [[ref]] [a][ref] [ref][]\n\n[ref]: /url\n'
