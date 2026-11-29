@@ -686,14 +686,17 @@ class ListItem(BlockToken):
             if not continuation:
                 # the line doesn't have the indentation to show that it belongs to
                 # the list item, but it should be included anyway by lazy continuation...
-                # ...unless it's the start of another token
-                if any(token_type.check_interrupts_paragraph(lines) for token_type in breaking_tokens):
+                # ...unless it's the start of another token. A line starting another
+                # list item is no table's header row: the table would be inside that item.
+                marker_info = cls.parse_marker(next_line)
+                interrupting = breaking_tokens if marker_info is None else [
+                    token_type for token_type in breaking_tokens if not issubclass(token_type, Table)]
+                if any(token_type.check_interrupts_paragraph(lines) for token_type in interrupting):
                     if newline_count:
                         lines.backstep()
                         del line_buffer[-newline_count:]
                     break
                 # ...or it's a new list item
-                marker_info = cls.parse_marker(next_line)
                 if marker_info is not None:
                     next_marker = marker_info
                     break
