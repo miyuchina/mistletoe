@@ -136,8 +136,7 @@ def process_emphasis(string, stack_bottom, delimiters, matches):
     # that is dropped or read comes off the end of a list, so no list is copied or shifted.
     base = stack_bottom or 0
     passed = []
-    ahead = delimiters[base:]
-    ahead.reverse()
+    ahead = delimiters[base:][::-1]
     star_bottom = stack_bottom
     underscore_bottom = stack_bottom
     closer = next_closer(passed, ahead)
@@ -150,7 +149,7 @@ def process_emphasis(string, stack_bottom, delimiters, matches):
             n = 2 if closer.number >= 2 and opener.number >= 2 else 1
             start = opener.end - n
             end = closer.start + n
-            match = MatchObj(start, end, (start + n, end - n, string[start + n:end - n]))
+            match = MatchObj(start, end, (start + n, end - n, None), string=string)
             match.type = 'Strong' if n == 2 else 'Emphasis'
             match.delimiter = string[start]
             matches.append(match)
@@ -511,20 +510,28 @@ class MatchObj:
     title_delimiter: str | None
     label: str
 
-    def __init__(self, start, end, *fields):
+    def __init__(self, start, end, *fields, string=''):
         self._start = start
         self._end = end
-        self.fields = fields
+        self._fields = fields
+        self._string = string
+
+    @property
+    def fields(self):
+        # A field given as (start, end, None) reads its text from the string
+        # only when asked for it.
+        return tuple((start, end, self._string[start:end] if text is None else text)
+                     for start, end, text in self._fields)
 
     def start(self, n=0):
         if n == 0:
             return self._start
-        return self.fields[n - 1][0]
+        return self._fields[n - 1][0]
 
     def end(self, n=0):
         if n == 0:
             return self._end
-        return self.fields[n - 1][1]
+        return self._fields[n - 1][1]
 
     def group(self, n=0):
         if n == 0:

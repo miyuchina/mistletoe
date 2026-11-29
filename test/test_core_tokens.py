@@ -117,6 +117,11 @@ class TestCoreTokens(TestCase):
             with self.subTest(source=source):
                 self.assertEqual(markdown(source + '\n'), html)
 
+    def test_match_obj_reads_a_text_left_out_from_its_string(self):
+        match = MatchObj(0, 5, (1, 4, None), string='*abc*')
+        self.assertEqual(match.fields, ((1, 4, 'abc'),))
+        self.assertEqual((match.start(1), match.end(1), match.group(1), match.group()), (1, 4, 'abc', 'abc'))
+
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
         self.assertEqual(match.start(), 0)
