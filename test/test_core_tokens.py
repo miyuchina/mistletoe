@@ -90,14 +90,48 @@ class CountedPattern:
         return counted
 
 
+class CountedList(list):
+    """A list that counts the items its slices copy."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.copied = 0
+
+    def __getitem__(self, index):
+        item = super().__getitem__(index)
+        if isinstance(index, slice):
+            self.copied += len(item)
+        return item
+
+
 def work_of(source):
     """The work of rendering `source`, counted rather than timed: the lines of
-    core_tokens that run, and the characters handed to its code span pattern,
-    which a search from every closing bracket made quadratic before 2d404e2."""
+    core_tokens that run, the characters handed to its code span pattern,
+    which a search from every closing bracket made quadratic before 2d404e2,
+    and the delimiters copied by slicing the list find_link_image is handed,
+    which a walk over a copy would do in C rather than in counted lines."""
     counted = CountedPattern(core_tokens.code_pattern)
-    with patch.object(core_tokens, 'code_pattern', counted):
-        lines = lines_run(core_tokens, lambda: markdown(source))
-    return lines + counted.offered
+    copied = 0
+    real = core_tokens.find_link_image
+
+    def find_link_image(string, offset, delimiters, *rest):
+        nonlocal copied
+        handed = CountedList(delimiters)
+        try:
+            return real(string, offset, handed, *rest)
+        finally:
+            delimiters[:] = handed
+            copied += handed.copied
+
+    def render():
+        # Patched here, inside the count: lines_run reads the module's
+        # functions when it starts, and must find the real find_link_image.
+        with patch.object(core_tokens, 'code_pattern', counted), \
+                patch.object(core_tokens, 'find_link_image', find_link_image):
+            markdown(source)
+
+    lines = lines_run(core_tokens, render)
+    return lines + counted.offered + copied
 
 
 class TestCoreTokens(TestCase):
@@ -113,12 +147,47 @@ class TestCoreTokens(TestCase):
                 self.assertEqual(markdown(source + reference),
                                  '<p>{}</p>\n'.format(source))
 
+    def test_links_after_unclosed_openers_take_linear_work(self):
+        # Every link sets the `[` openers before it inactive, and those stay
+        # in the list beside `![` openers and emphasis runs. Going over all of
+        # them again for every link would quadruple the work as `n` doubles.
+        # Each link also has an unclosed opener of its own just before it.
+        n = 1000
+        for before in ('[', '![', '* '):
+            with self.subTest(before=before):
+                small, large = (
+                    work_of('a ' + before * size + (' ' + before + '[a](b)') * size)
+                    for size in (n, 2 * n))
+                self.assertLess(large, 3 * small)
+                self.assertEqual(
+                    markdown('a ' + before * n + (' ' + before + '[a](b)') * n),
+                    '<p>a {}{}</p>\n'.format(
+                        before * n, (' ' + before + '<a href="b">a</a>') * n),
+                )
+
     def test_reference_links_with_nested_brackets(self):
         source = '[ref] [[ref]] [a][ref] [ref][]\n\n[ref]: /url\n'
         self.assertEqual(
             markdown(source),
             '<p><a href="/url">ref</a> [<a href="/url">ref</a>] '
             '<a href="/url">a</a> <a href="/url">ref</a></p>\n',
+        )
+
+    def test_links_set_every_earlier_link_opener_inactive(self):
+        # Both openers below the link, not only the nearest.
+        self.assertEqual(
+            markdown('[a [x [b](c) ] ](d)'),
+            '<p>[a [x <a href="c">b</a> ] ](d)</p>\n',
+        )
+        # `[x` came after the first link and is set inactive by the second.
+        self.assertEqual(
+            markdown('[a [b](c) [x [d](e) ](f)'),
+            '<p>[a <a href="c">b</a> [x <a href="e">d</a> ](f)</p>\n',
+        )
+        # An image opener stays active under links.
+        self.assertEqual(
+            markdown('![a [b](c) [d](e)](f)'),
+            '<p><img src="f" alt="a b d" /></p>\n',
         )
 
     def test_code_spans_inside_and_after_links(self):
