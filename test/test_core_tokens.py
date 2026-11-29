@@ -4,7 +4,8 @@ from unittest import SkipTest, TestCase
 from unittest.mock import patch
 from mistletoe import core_tokens, markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
-        is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
+        is_control_char, deactivate_delimiters, preceded_by, succeeded_by,
+        find_link_image)
 
 
 def code_objects(module):
@@ -90,14 +91,66 @@ class CountedPattern:
         return counted
 
 
+class CountedList(list):
+    """A list that counts the items it copies, shifts or searches in C."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.moved = 0
+
+    def __getitem__(self, index):
+        item = super().__getitem__(index)
+        if isinstance(index, slice):
+            self.moved += len(item)
+        return item
+
+    def pop(self, index=-1):
+        if self:
+            # Every item after the one taken moves down by one.
+            self.moved += len(self) - 1 - index % len(self)
+        return super().pop(index)
+
+    def remove(self, value):
+        self.moved += len(self)
+        super().remove(value)
+
+    def index(self, *args):
+        self.moved += len(self)
+        return super().index(*args)
+
+    def count(self, value):
+        self.moved += len(self)
+        return super().count(value)
+
+
 def work_of(source):
     """The work of rendering `source`, counted rather than timed: the lines of
-    core_tokens that run, and the characters handed to its code span pattern,
-    which a search from every closing bracket made quadratic before 2d404e2."""
+    core_tokens that run, the characters handed to its code span pattern,
+    which a search from every closing bracket made quadratic before 2d404e2,
+    and the delimiters that the list find_link_image is handed copies,
+    shifts or searches in C, where no line counts them."""
     counted = CountedPattern(core_tokens.code_pattern)
-    with patch.object(core_tokens, 'code_pattern', counted):
-        lines = lines_run(core_tokens, lambda: markdown(source))
-    return lines + counted.offered
+    moved = 0
+    real = core_tokens.find_link_image
+
+    def find_link_image(string, offset, delimiters, *rest):
+        nonlocal moved
+        handed = CountedList(delimiters)
+        try:
+            return real(string, offset, handed, *rest)
+        finally:
+            delimiters[:] = handed
+            moved += handed.moved
+
+    def render():
+        # Patched here, inside the count: lines_run reads the module's
+        # functions when it starts, and must find the real find_link_image.
+        with patch.object(core_tokens, 'code_pattern', counted), \
+                patch.object(core_tokens, 'find_link_image', find_link_image):
+            markdown(source)
+
+    lines = lines_run(core_tokens, render)
+    return lines + counted.offered + moved
 
 
 class TestCoreTokens(TestCase):
@@ -112,6 +165,30 @@ class TestCoreTokens(TestCase):
                 source = '[' * 31000 + ']' * 31000
                 self.assertEqual(markdown(source + reference),
                                  '<p>{}</p>\n'.format(source))
+
+    def test_closing_brackets_after_emphasis_take_linear_work(self):
+        # A closing bracket looks for the nearest opener. Going back over the
+        # emphasis delimiters after it, for every closing bracket, would
+        # quadruple the work as `n` doubles: with no opener at all, with one
+        # below every delimiter, and with one before each.
+        n = 1000
+        for start, run in (('a ', '* '), ('a [ ', '* '), ('a ', '[ * ')):
+            with self.subTest(start=start, run=run):
+                small, large = (work_of(start + run * size + ']' * size)
+                                for size in (n, 2 * n))
+                self.assertLess(large, 3 * small)
+                source = start + run * n + ']' * n
+                self.assertEqual(markdown(source), '<p>{}</p>\n'.format(source))
+
+    def test_emphasis_around_openers_that_make_no_link(self):
+        # Openers that close no link are left out of emphasis processing, as
+        # if they had been taken out of the list when their bracket closed.
+        self.assertEqual(markdown('_a[]__*a]_'), '<p><em>a[]__*a]</em></p>\n')
+        self.assertEqual(markdown('**[****]a*_'),
+                         '<p><strong>[</strong>*<em>]a</em>_</p>\n')
+        # Openers set inactive by a link are left out too.
+        self.assertEqual(markdown('*a**[[a]](u)*a**a*\n\n[a]: /u\n'),
+                         '<p><em>a</em>*[<a href="/u">a</a>](u)<em>a**a</em></p>\n')
 
     def test_reference_links_with_nested_brackets(self):
         source = '[ref] [[ref]] [a][ref] [ref][]\n\n[ref]: /url\n'
@@ -198,6 +275,18 @@ class TestCoreTokens(TestCase):
         char = chr(0)
         self.assertTrue(is_control_char(char))
         self.assertFalse(is_control_char('a'))
+
+    def test_find_link_image_without_brackets_skips_removed_openers(self):
+        # Called without its stack of openers, find_link_image works them out
+        # from the list, leaving out the one marked removed.
+        string = '[a [b](c)'
+        delimiters = [Delimiter(0, 1, string), Delimiter(3, 4, string)]
+        delimiters[1].removed = True
+        matches = []
+        self.assertEqual(find_link_image(string, 5, delimiters, matches), 8)
+        self.assertEqual([(m.type, m.start(), m.end()) for m in matches],
+                         [('Link', 0, 9)])
+        self.assertEqual(delimiters, [])
 
     def test_deactivate_delimiters(self):
         s = 'abc'
