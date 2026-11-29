@@ -71,6 +71,13 @@ def reset_tokens():
     _token_types = [globals()[cls_name] for cls_name in __all__]
 
 
+class _LazyLine(str):
+    """
+    A lazy continuation line of a quote's or list item's paragraph. It continues
+    that paragraph, so it can be neither row of a table's header.
+    """
+
+
 class BlockToken(token.Token):
     """
     Base class for block-level tokens. Recursively parse inner tokens.
@@ -276,7 +283,8 @@ class Quote(BlockToken):
 
         # following lines
         next_line = lines.peek()
-        breaking_tokens = [t for t in lines.token_types if hasattr(t, 'check_interrupts_paragraph') and not t == Quote]
+        breaking_tokens = [t for t in lines.token_types
+                           if hasattr(t, 'check_interrupts_paragraph') and t not in (Quote, Table)]
         while (next_line is not None
                 and next_line.strip() != ''
                 and not any(token_type.check_interrupts_paragraph(lines) for token_type in breaking_tokens)):
@@ -297,7 +305,7 @@ class Quote(BlockToken):
                 break
             else:
                 # lazy continuation, preserve whitespace
-                line_buffer.append(next_line)
+                line_buffer.append(_LazyLine(next_line))
             next(lines)
             next_line = lines.peek()
 
@@ -672,7 +680,8 @@ class ListItem(BlockToken):
             line_buffer.append(content)
 
         # loop over the following lines, looking for the end of the list item
-        breaking_tokens = [t for t in lines.token_types if hasattr(t, 'check_interrupts_paragraph') and not t == List]
+        breaking_tokens = [t for t in lines.token_types
+                           if hasattr(t, 'check_interrupts_paragraph') and t not in (List, Table)]
         newline_count = 0
         while True:
             if next_line is None:
@@ -702,7 +711,7 @@ class ListItem(BlockToken):
                     lines.backstep()
                     del line_buffer[-newline_count:]
                     break
-                continuation = next_line
+                continuation = _LazyLine(next_line)
 
             line_buffer.append(continuation)
             newline_count = newline_count + 1 if continuation == '\n' else 0
@@ -794,7 +803,8 @@ class Table(BlockToken):
 
         # read the second line (delimiter row)
         delimiter_row = next(lines, None)
-        if delimiter_row is None or not cls.delimiter_row_pattern.fullmatch(delimiter_row):
+        if (delimiter_row is None or not cls.delimiter_row_pattern.fullmatch(delimiter_row)
+                or isinstance(header_row, _LazyLine) or isinstance(delimiter_row, _LazyLine)):
             lines.set_pos(anchor)
             return None
 
