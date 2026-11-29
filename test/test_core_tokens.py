@@ -3,11 +3,14 @@ import inspect
 import operator
 import re
 import types
+from contextlib import ExitStack
+from html import unescape
 from unittest import TestCase
 from unittest.mock import patch
-from mistletoe import core_tokens, markdown
+from mistletoe import block_token, block_tokenizer, core_tokens, markdown, span_token
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
         is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
+
 
 SEQUENCES = (str, list, tuple)
 COMPARE = {'Eq': operator.eq, 'NotEq': operator.ne, 'Lt': operator.lt,
@@ -26,7 +29,7 @@ def popped(items, args):
     return len(items) - at + 1
 
 
-# What each built-in that core_tokens calls while rendering costs: the most
+# What each built-in that the rewritten code calls while rendering costs: the most
 # elements it can read, copy or move, given its receiver r, its arguments a
 # and its result x. A built-in missing here stops the count with a KeyError
 # that names it.
@@ -43,13 +46,21 @@ PRICES = {
     (str, 'startswith'): lambda r, a, x: max(map(len, a[0] if isinstance(a[0], tuple) else [a[0]])),
     (str, 'join'): lambda r, a, x: len(x),
     (dict, 'get'): lambda r, a, x: max(1, size(a[0])),
+    isinstance: lambda r, a, x: 1,
+    (str, 'lstrip'): lambda r, a, x: len(r),
+    (str, 'count'): lambda r, a, x: len(r),
+    (str, 'find'): lambda r, a, x: x + len(a[0]) if x >= 0 else len(r),
+    # A function of the standard library is priced like a built-in.
+    unescape: lambda r, a, x: len(a[0]) + len(x),
     (re.Match, 'start'): lambda r, a, x: 1,
     (re.Match, 'end'): lambda r, a, x: 1,
+    (re.Match, 'group'): lambda r, a, x: size(x),
     # A search or match reads from where it starts to the end of its match, or
     # of the string when there is none; finditer's are counted as they run.
     (re.Pattern, 'search'): lambda r, a, x: (x.end() if x else len(a[0])) - (a[1] if a[1:] else 0),
     (re.Pattern, 'match'): lambda r, a, x: (x.end() if x else len(a[0])) - (a[1] if a[1:] else 0),
     (re.Pattern, 'finditer'): lambda r, a, x: 0,
+    (re.Pattern, 'sub'): lambda r, a, x: len(a[1]) + len(x),
 }
 
 
@@ -102,6 +113,12 @@ class Work:
             self.count += 1
             yield item
 
+    def unpacked(self, iterable):
+        # Unpacking each item with * copies its elements.
+        for item in iterable:
+            self.count += size(item)
+            yield item
+
     def searched(self, matches, string, pos=0):
         for match in matches:
             self.count += match.end() - pos
@@ -113,7 +130,7 @@ class Work:
         result = function(*args, **kwargs)
         code = getattr(getattr(function, '__func__', function), '__code__', None)
         if code in self.codes or function in self.classes:
-            # Python code of core_tokens: its own statements are counted.
+            # Rewritten Python code: its own statements are counted.
             self.count += 1
             return result
         receiver = getattr(function, '__self__', None)
@@ -155,7 +172,7 @@ class Priced(ast.NodeTransformer):
     operation in it, reports to `_work`."""
 
     def generic_visit(self, node):
-        assert not isinstance(node, ast.Starred), 'no price for unpacking'
+        assert not isinstance(node, ast.Starred) or isinstance(node.ctx, ast.Store), 'no price for unpacking'
         super().generic_visit(node)
         for field, value in ast.iter_fields(node):
             if value and isinstance(value, list) and isinstance(value[0], ast.stmt) \
@@ -171,8 +188,16 @@ class Priced(ast.NodeTransformer):
             return hook('sliced', node, node.value, as_slice(node.slice))
         return node
 
+    def visit_For(self, node):
+        self.generic_visit(node)
+        if any(isinstance(n, ast.Starred) for n in ast.walk(node.target)):
+            node.iter = hook('unpacked', node.iter, node.iter)
+        return node
+
     def visit_Assign(self, node):
         self.generic_visit(node)
+        if any(isinstance(n, ast.Starred) for target in node.targets for n in ast.walk(target)):
+            node.value = hook('built', node.value, node.value)
         stored = [t for t in node.targets if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Slice)]
         if not stored:
             return node
@@ -206,7 +231,8 @@ class Priced(ast.NodeTransformer):
 
     def visit_comprehension(self, node):
         self.generic_visit(node)
-        node.iter = hook('each', node.iter, node.iter)
+        starred = any(isinstance(n, ast.Starred) for n in ast.walk(node.target))
+        node.iter = hook('unpacked' if starred else 'each', node.iter, node.iter)
         return node
 
     def visit_Call(self, node):
@@ -216,29 +242,38 @@ class Priced(ast.NodeTransformer):
         return call
 
 
-def work_of(source):
-    """The operations core_tokens performs to render `source`: one for each of
-    its statements that runs, and for each operation in them whose cost grows
-    with its operands, the most elements that operation can read, copy or
-    move, whether in Python or in C."""
-    tree = ast.fix_missing_locations(Priced().visit(ast.parse(inspect.getsource(core_tokens))))
-    todo, priced = [compile(tree, core_tokens.__file__, 'exec')], {}
-    while todo:
-        for const in todo.pop().co_consts:
-            if isinstance(const, types.CodeType):
-                priced[const.co_name, const.co_firstlineno] = const
-                todo.append(const)
-    owned = [value for value in vars(core_tokens).values()
-             if getattr(value, '__module__', None) == core_tokens.__name__]
-    functions = [f for value in owned
-                 for f in (vars(value).values() if isinstance(value, type) else [value])
-                 if isinstance(f, types.FunctionType)]
+def work_of(source, *more):
+    """The operations that core_tokens, and each class in `more`, perform to
+    render `source`: one for each of their statements that runs, and for each
+    operation in them whose cost grows with its operands, the most elements
+    that operation can read, copy or move, whether in Python or in C."""
+    priced, functions, classes = {}, [], set()
+    for unit in (core_tokens, *more):
+        module = inspect.getmodule(unit)
+        tree = ast.parse(inspect.getsource(module))
+        if unit is not module:
+            tree.body = [node for node in tree.body if getattr(node, 'name', None) == unit.__name__]
+        todo = [compile(ast.fix_missing_locations(Priced().visit(tree)), module.__file__, 'exec')]
+        while todo:
+            for const in todo.pop().co_consts:
+                if isinstance(const, types.CodeType):
+                    priced[const.co_filename, const.co_name, const.co_firstlineno] = const
+                    todo.append(const)
+        owned = [value for value in vars(unit).values()
+                 if getattr(value, '__module__', None) == module.__name__] if unit is module else [unit]
+        classes |= {value for value in owned if isinstance(value, type)}
+        # Methods include class and static methods, through their functions.
+        functions += [function for value in owned
+                      for f in (vars(value).values() if isinstance(value, type) else [value])
+                      for function in [getattr(f, '__func__', f)] if isinstance(function, types.FunctionType)]
     originals = [f.__code__ for f in functions]
-    work = Work(set(priced.values()), {value for value in owned if isinstance(value, type)})
+    work = Work(set(priced.values()), classes)
     try:
         for f, code in zip(functions, originals):
-            f.__code__ = priced[code.co_name, code.co_firstlineno]
-        with patch.object(core_tokens, '_work', work, create=True):
+            f.__code__ = priced[code.co_filename, code.co_name, code.co_firstlineno]
+        with ExitStack() as stack:
+            for module in {inspect.getmodule(unit) for unit in (core_tokens, *more)}:
+                stack.enter_context(patch.object(module, '_work', work, create=True))
             markdown(source)
     finally:
         for f, code in zip(functions, originals):
@@ -284,7 +319,10 @@ class TestCoreTokens(TestCase):
                                        ('[a]: <b> "t"\n', 'href="b" title="t"'),
                                        ("[a]:\n  b\n  'c'\n", 'href="b" title="c"')):
             with self.subTest(definition=definition):
-                small, large = (work_of(definition * size + '\n[a]\n')
+                # Footnote reads definitions; FileWrapper and EscapeSequence
+                # are the other code it calls.
+                small, large = (work_of(definition * size + '\n[a]\n', block_token.Footnote,
+                                        block_tokenizer.FileWrapper, span_token.EscapeSequence)
                                 for size in (n, 2 * n))
                 self.assertLess(large, 3 * small)
                 self.assertEqual(markdown(definition * n + '\n[a]\n'),
