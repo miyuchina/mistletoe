@@ -52,14 +52,38 @@ def eval_tokens(x, y, token_buffer):
 
 
 def eval_new_child(parent, child):
-    last_child = parent.children[-1]
+    """
+    Places child, which parent contains, in the tree below parent, where a
+    descent through the last child at each level would place it. The descent
+    is a binary search over parent.spine, without recursion: each token on the
+    spine contains whatever the next one contains, so the tokens that contain
+    child come first.
+    """
+    spine = parent.spine
+    lo, hi = 0, len(spine)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if relation(spine[mid], child) == 2:
+            lo = mid + 1
+        else:
+            hi = mid
+    if lo == len(spine):
+        innermost = spine[-1]
+        if innermost.cls.parse_inner:
+            innermost.children.append(child)
+            spine.append(child)
+        return
+    owner = spine[lo - 1] if lo else parent
+    last_child = spine[lo]
     r = relation(last_child, child)
     if r == 0:
-        parent.children.append(child)
+        owner.children.append(child)
     elif r == 1 and last_child.cls.precedence < child.cls.precedence:
-        parent.children[-1] = child
-    elif r == 2:
-        last_child.append_child(child)
+        owner.children[-1] = child
+    else:
+        return
+    del spine[lo:]
+    spine.append(child)
 
 
 def relation(x, y):
@@ -74,20 +98,63 @@ def relation(x, y):
 
 
 def make_tokens(tokens, start, end, string, fallback_token):
-    result = []
-    prev_end = start
-    for token in tokens:
-        if token.start > prev_end:
-            t = fallback_token(html.unescape(string[prev_end:token.start]))
+    """
+    Makes span tokens from tokens, the ParseTokens in string[start:end], and
+    from the text around them. Each token is made after the tokens inside it,
+    as in a recursive descent, but the descent keeps a stack of its own, so
+    how deeply tokens nest is not limited by Python's recursion limit.
+    """
+    outermost = _Span(None, tokens, start, end, string, fallback_token)
+    spans = [outermost]
+    while spans:
+        span = spans[-1]
+        token = next(span.tokens, None)
+        if token is None:
+            spans.pop()
+            children = span.finish()
+            if span.owner is not None:
+                t = span.owner.cls(span.owner.match)
+                t.children = children
+                spans[-1].add(t, span.owner.end)
+        else:
+            span.add_text(token.start)
+            if token.cls.parse_inner:
+                spans.append(_Span(token, token.children, token.parse_start, token.parse_end,
+                                   token.string, token.fallback_token))
+            else:
+                span.add(token.cls(token.match), token.end)
+    return outermost.made
+
+
+class _Span:
+    """
+    One span of make_tokens' descent: the ParseToken it belongs to (None for
+    the outermost), its ParseTokens not yet made, and the tokens made so far.
+    """
+    def __init__(self, owner, tokens, start, end, string, fallback_token):
+        self.owner = owner
+        self.tokens = iter(tokens)
+        self.made = []
+        self.prev_end = start
+        self.end = end
+        self.string = string
+        self.fallback_token = fallback_token
+
+    def add_text(self, end):
+        if end > self.prev_end:
+            t = self.fallback_token(html.unescape(self.string[self.prev_end:end]))
             if t is not None:
-                result.append(t)
-        t = token.make()
-        if t is not None:
-            result.append(t)
-        prev_end = token.end
-    if prev_end != end:
-        result.append(fallback_token(html.unescape(string[prev_end:end])))
-    return result
+                self.made.append(t)
+
+    def add(self, token, end):
+        if token is not None:
+            self.made.append(token)
+        self.prev_end = end
+
+    def finish(self):
+        if self.prev_end != self.end:
+            self.made.append(self.fallback_token(html.unescape(self.string[self.prev_end:self.end])))
+        return self.made
 
 
 class ParseToken:
@@ -101,21 +168,22 @@ class ParseToken:
         self.cls = cls
         self.fallback_token = fallback_token
         self.children = []
+        # The last child, its last child, and so on down: kept by append_child
+        # and eval_new_child for the token the tree is built from.
+        self.spine = []
 
     def append_child(self, child):
         if self.cls.parse_inner:
             if not self.children:
                 self.children.append(child)
+                self.spine.append(child)
             else:
                 eval_new_child(self, child)
 
     def make(self):
         if not self.cls.parse_inner:
             return self.cls(self.match)
-        children = make_tokens(self.children, self.parse_start, self.parse_end, self.string, self.fallback_token)
-        token = self.cls(self.match)
-        token.children = children
-        return token
+        return make_tokens([self], self.start, self.end, self.string, self.fallback_token)[0]
 
     def __lt__(self, other):
         return self.start < other.start
