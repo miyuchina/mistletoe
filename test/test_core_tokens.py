@@ -122,3 +122,13 @@ class TestCoreTokens(TestCase):
         self.assertTrue(succeeded_by(4, 'abcc', whitespace))
         self.assertFalse(succeeded_by(3, 'abcc', whitespace))
         self.assertFalse(succeeded_by(4, 'abcc', 'abc'))
+
+    def test_code_spans_start_at_unescaped_backticks(self):
+        for source, html in [
+            ('a\\\\`c`', 'a\\<code>c</code>'),
+            ('\\``b`', '`<code>b</code>'),
+            ('\\```b``', '`<code>b</code>'),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source + '\n'),
+                                 '<p>{}</p>\n'.format(html))

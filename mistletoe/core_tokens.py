@@ -20,7 +20,9 @@ punctuation = set.union(
         {c for c in unicode_chrs if category(c).startswith("P")},
 )
 
-code_pattern = re.compile(r"(?<!\\|`)(?:\\\\)*(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
+# A code span, matched from the first backtick of a backtick string.
+code_pattern = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
+_backticks = re.compile(r"`+")
 
 
 _code_matches: list[re.Match[str]] = []
@@ -34,27 +36,25 @@ def find_core_tokens(string, root):
     in_image = False
     start = 0
     i = 0
-    code_matches = iter(code_pattern.finditer(string))
-    code_match = next(code_matches, None)
+    # the end of a backtick string that opened no code span: none inside it does
+    literal_until = 0
     bracket_prefix = _unescaped_bracket_prefix(string) if root and root.footnotes else None
     while i < len(string):
-        while code_match is not None and code_match.start() < i:
-            # A link can skip an opening backtick. If its match crosses the
-            # end of that link, search again from the first unskipped position.
-            # Refer to test_code_spans_inside_and_after_links in test/test_core_tokens.py.
-            if code_match.end() > i:
-                code_matches = iter(code_pattern.finditer(string, i))
-            code_match = next(code_matches, None)
-        if code_match is not None and i == code_match.start():
-            if in_delimiter_run is not None:
-                delimiters.append(Delimiter(start, i if not escaped else i - 1, string))
-                in_delimiter_run = None
-                escaped = False
-            _code_matches.append(code_match)
-            i = code_match.end()
-            code_match = next(code_matches, None)
-            continue
         c = string[i]
+        if c == '`' and not escaped and i >= literal_until:
+            # A backtick string the scan reaches opens a code span if a string of
+            # as many backticks closes it. An escaped backtick is text, and one a
+            # link skipped is never reached.
+            code_match = code_pattern.match(string, i)
+            if code_match is None:
+                literal_until = _backticks.match(string, i).end()
+            else:
+                if in_delimiter_run is not None:
+                    delimiters.append(Delimiter(start, i, string))
+                    in_delimiter_run = None
+                _code_matches.append(code_match)
+                i = code_match.end()
+                continue
         if c == '\\' and not escaped:
             escaped = True
             i += 1
