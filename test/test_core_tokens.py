@@ -37,6 +37,18 @@ class TestCoreTokens(TestCase):
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
 
+    def test_image_opens_only_at_an_adjacent_bang(self):
+        for source, html in [
+            ('!\\~[t](u)', '!~<a href="u">t</a>'),
+            ('!`c`[t](u)', '!<code>c</code><a href="u">t</a>'),
+            ('a!\\\n[t](u)', 'a!<br />\n<a href="u">t</a>'),
+            ('!][t](u)', '!]<a href="u">t</a>'),
+            ('![a](b)', '<img src="b" alt="a" />'),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source + '\n'),
+                                 '<p>{}</p>\n'.format(html))
+
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
         self.assertEqual(match.start(), 0)

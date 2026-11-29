@@ -31,7 +31,8 @@ def find_core_tokens(string, root):
     matches = []
     escaped = False
     in_delimiter_run = None
-    in_image = False
+    # Where the last unescaped '!' is: only one right before a '[' opens an image.
+    bang = None
     start = 0
     i = 0
     code_matches = iter(code_pattern.finditer(string))
@@ -67,17 +68,14 @@ def find_core_tokens(string, root):
             start = i
         if not escaped:
             if c == '[':
-                if not in_image:
-                    delimiters.append(Delimiter(i, i + 1, string))
-                else:
+                if bang == i - 1:
                     delimiters.append(Delimiter(i - 1, i + 1, string))
-                    in_image = False
+                else:
+                    delimiters.append(Delimiter(i, i + 1, string))
             elif c == '!':
-                in_image = True
+                bang = i
             elif c == ']':
                 i = find_link_image(string, i, delimiters, matches, root, bracket_prefix)
-            elif in_image:
-                in_image = False
         else:
             escaped = False
         i += 1
