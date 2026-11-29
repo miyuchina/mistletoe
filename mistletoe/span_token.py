@@ -146,8 +146,14 @@ class InlineCode(SpanToken):
 
     @classmethod
     def find(cls, string):
+        # CoreTokens.find has scanned the string already, unless it was
+        # removed or this token was added before it.
+        root = token._root_node
+        if core_tokens._code_matches_source != (string, root):
+            core_tokens.find_core_tokens(string, root)
         matches = core_tokens._code_matches
         core_tokens._code_matches = []
+        core_tokens._code_matches_source = None
         return matches
 
 
