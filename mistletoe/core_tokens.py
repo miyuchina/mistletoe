@@ -443,7 +443,16 @@ def shift_whitespace(string, index):
 
 
 def deactivate_delimiters(delimiters, index, delimiter_type):
-    for delimiter in delimiters[:index]:
+    # The delimiters an earlier call walked lie below all the others, since
+    # the list only grows at its end, and that call set inactive the ones of
+    # the type (find_link_image always passes '['). They stay in the list, so
+    # the walk stops at the first of them: walking them again for every link
+    # made a run of links quadratic.
+    for i in range(index - 1, -1, -1):
+        delimiter = delimiters[i]
+        if delimiter.walked:
+            return
+        delimiter.walked = True
         if delimiter.type == delimiter_type:
             delimiter.active = False
 
@@ -453,6 +462,7 @@ class Delimiter:
         self.type = string[start:end]
         self.number = end - start
         self.active = True
+        self.walked = False  # set by deactivate_delimiters
         self.start = start
         self.end = end
         if self.type.startswith(('*', '_')):
