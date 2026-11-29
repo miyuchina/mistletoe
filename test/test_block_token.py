@@ -204,6 +204,28 @@ class TestParagraph(TestToken):
         self.assertIsInstance(token1, block_token.SetextHeading)
 
 
+class TestNoBreakSpaceLines(unittest.TestCase):
+    # A blank line holds only spaces and tabs (CommonMark 2.1), so a line of
+    # U+00A0 is text; a paragraph loses only its initial and final spaces and
+    # tabs (4.8).
+    def test_a_line_of_no_break_spaces_is_not_blank(self):
+        for source, html in [
+            ('a\n\xa0\nb\n', '<p>a\n\xa0\nb</p>\n'),
+            ('> a\n\xa0\nb\n', '<blockquote>\n<p>a\n\xa0\nb</p>\n</blockquote>\n'),
+            ('- a\n\xa0\n  b\n', '<ul>\n<li>a\n\xa0\nb</li>\n</ul>\n'),
+            ('- a\n\n  \xa0b\n', '<ul>\n<li>\n<p>a</p>\n<p>\xa0b</p>\n</li>\n</ul>\n'),
+            ('    a\n\xa0\n    b\n', '<pre><code>a\n</code></pre>\n<p>\xa0\nb</p>\n'),
+            ('<div>\n\xa0\nb\n', '<div>\n\xa0\nb\n'),
+            ('[a]: /u\n\xa0\n[a]\n', '<p>\xa0\n<a href="/u">a</a></p>\n'),
+            ('\xa0\na\n===\n', '<h1>\xa0\na</h1>\n'),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source), html)
+
+    def test_a_paragraph_keeps_no_break_spaces_at_its_ends(self):
+        self.assertEqual(markdown('\xa0a\xa0\n'), '<p>\xa0a\xa0</p>\n')
+
+
 class TestListItem(unittest.TestCase):
     def test_parse_marker(self):
         lines = ['- foo\n',
