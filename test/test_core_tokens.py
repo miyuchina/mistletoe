@@ -26,13 +26,14 @@ def popped(items, args):
     return len(items) - at + 1
 
 
-# What each built-in that core_tokens calls costs: the most elements it can
-# read, copy or move, given its receiver r, its arguments a and its result x.
-# A built-in missing here stops the count with a KeyError that names it.
+# What each built-in that core_tokens calls while rendering costs: the most
+# elements it can read, copy or move, given its receiver r, its arguments a
+# and its result x. A built-in missing here stops the count with a KeyError
+# that names it.
 PRICES = {
     len: lambda r, a, x: 1, ord: lambda r, a, x: 1, hasattr: lambda r, a, x: 1,
     iter: lambda r, a, x: 1, next: lambda r, a, x: 1, range: lambda r, a, x: 1,
-    enumerate: lambda r, a, x: 1, repr: lambda r, a, x: len(x),
+    enumerate: lambda r, a, x: 1,
     (list, 'append'): lambda r, a, x: 1,
     (list, 'pop'): lambda r, a, x: popped(r, a),
     (list, 'remove'): lambda r, a, x: len(r) + 1,
@@ -41,7 +42,6 @@ PRICES = {
     (str, 'casefold'): lambda r, a, x: len(r),
     (str, 'startswith'): lambda r, a, x: max(map(len, a[0] if isinstance(a[0], tuple) else [a[0]])),
     (str, 'join'): lambda r, a, x: len(x),
-    (str, 'format'): lambda r, a, x: len(x),
     (dict, 'get'): lambda r, a, x: max(1, size(a[0])),
     (re.Match, 'start'): lambda r, a, x: 1,
     (re.Match, 'end'): lambda r, a, x: 1,
@@ -116,8 +116,10 @@ class Work:
             self.count += 1
             return result
         receiver = getattr(function, '__self__', None)
+        # A method is priced by the type it belongs to: the receiver's type, or
+        # the receiver itself for a class method such as dict.fromkeys.
         key = function if receiver is None or isinstance(receiver, types.ModuleType) \
-            else (type(receiver), function.__name__)
+            else (receiver if isinstance(receiver, type) else type(receiver), function.__name__)
         self.count += PRICES[key](receiver, args, result)
         return self.searched(result, *args) if key == (re.Pattern, 'finditer') else result
 
@@ -140,6 +142,13 @@ def as_slice(node):
     return at(node, ast.Call(at(node, ast.Name('slice', ast.Load())), parts, []))
 
 
+def runs(node, index, statement):
+    # A docstring, a global and a nonlocal compile to no instructions.
+    docstring = index == 0 and isinstance(node, ast.FunctionDef) and isinstance(statement, ast.Expr) \
+        and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str)
+    return not (docstring or isinstance(statement, (ast.Global, ast.Nonlocal)))
+
+
 class Priced(ast.NodeTransformer):
     """Rewrite core_tokens so that each statement that runs, and each
     operation in it, reports to `_work`."""
@@ -150,10 +159,9 @@ class Priced(ast.NodeTransformer):
         for field, value in ast.iter_fields(node):
             if value and isinstance(value, list) and isinstance(value[0], ast.stmt) \
                     and not isinstance(node, (ast.Module, ast.ClassDef)):
-                # A docstring runs nothing, so it is not a step.
-                setattr(node, field, [s for statement in value for s in (
-                    [statement] if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant)
-                    else [at(statement, ast.Expr(hook('step', statement))), statement])])
+                setattr(node, field, [s for index, statement in enumerate(value) for s in (
+                    [at(statement, ast.Expr(hook('step', statement))), statement]
+                    if runs(node, index, statement) else [statement])])
         return node
 
     def visit_Subscript(self, node):
