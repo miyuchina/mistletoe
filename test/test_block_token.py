@@ -520,6 +520,13 @@ class TestTableRow(unittest.TestCase):
             self.assertEqual(token.row_align, [None, None])
             mock.assert_has_calls([call('pipe: `|`', None, 10), call('cell 2', None, 10)])
 
+    def test_backslashes_before_an_escaped_pipe(self):
+        with patch('mistletoe.block_token.TableCell') as mock:
+            line = '| a\\\\\\\\\\| b | c |\n'
+            block_token.TableRow(line, line_number=10, row_align=[None, None])
+            mock.assert_has_calls([call('a\\\\\\\\| b', None, 10),
+                                   call('c', None, 10)])
+
     @unittest.skip('Even GitHub fails in here, workaround: always put a space before `|`')
     def test_not_really_escaped_pipe_in_cell(self):
         with patch('mistletoe.block_token.TableCell') as mock:

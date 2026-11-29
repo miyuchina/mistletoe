@@ -826,13 +826,14 @@ class TableRow(BlockToken):
     # Note: Python regex requires fixed-length look-behind,
     # so we cannot use a more precise alternative: r"(?<!\\(?:\\\\)*)(\|)"
     split_pattern = re.compile(r"(?<!\\)\|")
-    escaped_pipe_pattern = re.compile(r"(?<!\\)(\\\\)*\\\|")
+    # The backslash right before a pipe, which escapes it whatever backslashes come before (as in cmark-gfm).
+    escaped_pipe_pattern = re.compile(r"\\(?=\|)")
 
     def __init__(self, line, row_align=None, line_number=None):
         self.row_align = row_align or [None]
         self.line_number = line_number
         cells = filter(None, self.split_pattern.split(line.strip()))
-        self.children = [TableCell(self.escaped_pipe_pattern.sub('\\1|', cell.strip()) if cell else '', align, line_number)
+        self.children = [TableCell(self.escaped_pipe_pattern.sub('', cell.strip()) if cell else '', align, line_number)
                          for cell, align in zip_longest(cells, self.row_align)]
 
 
