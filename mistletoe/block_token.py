@@ -715,6 +715,9 @@ class ListItem(BlockToken):
         return (parse_buffer, indentation, prepend, leader, start_line), next_marker
 
 
+_unescaped_pipe = re.compile(r"(?<!\\)\|")
+
+
 class Table(BlockToken):
     """
     Table token. See its GFM definition at <https://github.github.com/gfm/#tables-extension->.
@@ -763,6 +766,17 @@ class Table(BlockToken):
         return cls.column_align_pattern.findall(delimiter_row)
 
     @staticmethod
+    def count_cells(row):
+        """
+        Helper function; returns the number of cells in a row.
+
+        Only the empty strings outside a leading and a trailing pipe are left out,
+        so `||` counts as an empty cell, as in GFM.
+        """
+        cells = _unescaped_pipe.split(row.strip())
+        return len(cells) - (cells[0] == '') - (len(cells) > 1 and cells[-1] == '')
+
+    @staticmethod
     def parse_align(column):
         """
         Helper function; returns align option from cell content.
@@ -795,6 +809,11 @@ class Table(BlockToken):
         # read the second line (delimiter row)
         delimiter_row = next(lines, None)
         if delimiter_row is None or not cls.delimiter_row_pattern.fullmatch(delimiter_row):
+            lines.set_pos(anchor)
+            return None
+
+        # the header row must have as many cells as the delimiter row (GFM, tables)
+        if cls.count_cells(header_row) != len(cls.split_delimiter(delimiter_row)):
             lines.set_pos(anchor)
             return None
 

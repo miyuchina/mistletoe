@@ -208,7 +208,7 @@ public static void main(String[] args) {
         """
         markdown = """\
 | A | B | C |
-|-----------|
+|---|---|---|
 | 1 |   | 3 |
 """
         expected = """\
@@ -222,7 +222,7 @@ public static void main(String[] args) {
         """ Escape pipe in cells """
         markdown = """\
 | A     | B |
-|-----------|
+|-------|---|
 | 1\\|1 | 2 |
 """
         expected = """\
