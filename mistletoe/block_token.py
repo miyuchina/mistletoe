@@ -177,7 +177,7 @@ class Heading(BlockToken):
     children: Iterable[span_token.SpanToken]
 
     repr_attributes = BlockToken.repr_attributes + ("level",)
-    pattern = re.compile(r' {0,3}(#{1,6})(?:\n|\s+?(.*?)(\n|\s+?#+\s*?$))')
+    pattern = re.compile(r' {0,3}(#{1,6})(?:\n|[ \t]+?(.*?)(\n|[ \t]+?#+[ \t]*?$))')
     level = 0
     content = ''
 
@@ -584,7 +584,7 @@ class ListItem(BlockToken):
     children: Sequence[BlockToken]
 
     repr_attributes = BlockToken.repr_attributes + ("leader", "indentation", "prepend", "loose")
-    pattern = re.compile(r'( {0,3})([0-9]{1,9}[.)]|[+\-*])($|\s+)')
+    pattern = re.compile(r'( {0,3})([0-9]{1,9}[.)]|[+\-*])($|[ \t]+)')
     continuation_pattern = re.compile(r'([ \t]*)(\S.*\n|\n)')
 
     def __init__(self, parse_buffer, indentation, prepend, leader, line_number=None):
@@ -735,7 +735,7 @@ class Table(BlockToken):
 
     _column_align = r':?-+:?'
     column_align_pattern = re.compile(_column_align)
-    delimiter_row_pattern = re.compile(r'\s*\|?\s*' + _column_align + r'\s*(\|\s*' + _column_align + r'\s*)*\|?\s*')
+    delimiter_row_pattern = re.compile(r'[ \t]*\|?[ \t]*' + _column_align + r'[ \t]*(\|[ \t]*' + _column_align + r'[ \t]*)*\|?[ \t]*\n?')
 
     def __init__(self, match):
         lines, start_line = match
@@ -1057,7 +1057,7 @@ class ThematicBreak(BlockToken):
     Thematic break token (a.k.a. horizontal rule.)
     This is a leaf block token without children.
     """
-    pattern = re.compile(r' {0,3}(?:([-_*])\s*?)(?:\1\s*?){2,}$')
+    pattern = re.compile(r' {0,3}(?:([-_*])[ \t]*?)(?:\1[ \t]*?){2,}$')
 
     def __init__(self, lines):
         self.line = lines[0].strip('\n')

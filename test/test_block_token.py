@@ -50,6 +50,12 @@ class TestAtxHeading(TestToken):
         self.assertIsInstance(token3, block_token.Paragraph)
 
 
+class TestAtxHeadingSpace(unittest.TestCase):
+    def test_no_break_space_after_hashes(self):
+        token, = block_token.tokenize(['#\xa0a\n'])
+        self.assertIsInstance(token, block_token.Paragraph)
+
+
 class TestSetextHeading(TestToken):
     def test_match(self):
         lines = ['some heading\n', '---\n']
@@ -228,6 +234,12 @@ class TestListItem(unittest.TestCase):
                      '    * too many spaces\n']
         for line in bad_lines:
             self.assertFalse(block_token.ListItem.parse_marker(line))
+
+    def test_no_break_space_after_marker(self):
+        tokens = block_token.tokenize(['a\n', '-\xa0b\n'])
+        self.assertEqual([type(t) for t in tokens], [block_token.Paragraph])
+        tokens = block_token.tokenize(['- a\n', '-\xa0b\n'])
+        self.assertEqual(len(tokens[0].children), 1)
 
     def test_tokenize(self):
         lines = [' -    foo\n',
@@ -434,6 +446,10 @@ class TestTable(unittest.TestCase):
             return block_token.Table.split_delimiter(s)
         self.assertEqual(list(test_func('|-| :--- | :---: | ---:|\n')),
                 ['-', ':---', ':---:', '---:'])
+
+    def test_no_break_space_after_delimiter_row(self):
+        tokens = block_token.tokenize(['| a |\n', '| - |\xa0\n', '| b |\n'])
+        self.assertEqual([type(t) for t in tokens], [block_token.Paragraph])
 
     def test_match(self):
         for delimiter_line in [
@@ -659,6 +675,12 @@ class TestThematicBreak(unittest.TestCase):
         cases = ['---\n', '* * *\n', '_    _    _\n']
         for case in cases:
             test_case(case)
+
+
+class TestThematicBreakSpace(unittest.TestCase):
+    def test_no_break_spaces_between_marks(self):
+        token, = block_token.tokenize(['-\xa0-\xa0-\n'])
+        self.assertIsInstance(token, block_token.Paragraph)
 
 
 class TestContains(unittest.TestCase):
