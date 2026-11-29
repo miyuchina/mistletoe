@@ -2,6 +2,7 @@
 Built-in span-level token classes.
 """
 
+import bisect
 import html
 import re
 from typing import Iterable, Optional, Sequence, Union
@@ -61,6 +62,17 @@ def reset_tokens():
     """
     global _token_types
     _token_types = [globals()[cls_name] for cls_name in __all__]
+
+
+def _escaped(string, index):
+    """
+    Whether a backslash escapes the character at `index`: an odd number of
+    backslashes comes right before it.
+    """
+    count = 0
+    while count < index and string[index - count - 1] == '\\':
+        count += 1
+    return count % 2 == 1
 
 
 class SpanToken(token.Token):
@@ -158,7 +170,35 @@ class Strikethrough(SpanToken):
     """
     children: Iterable[SpanToken]
 
-    pattern = re.compile(r"(?<!\\)(?:\\\\)*~~(.+?)~~", re.DOTALL)
+    # A code span wins any overlap with a strikethrough, as with emphasis.
+    precedence = 4
+    # A strikethrough on its own; `find` also leaves out tildes in code spans.
+    pattern = re.compile(r"~~(?!\s)((?:\\.|[^\\])+?)(?<!\s)~~", re.DOTALL)
+
+    @classmethod
+    def find(cls, string):
+        # Pair each `~~` with the next one, left to right and never overlapping,
+        # leaving out each whose first tilde is escaped or inside a code span.
+        # As with emphasis, whitespace may follow no opener and precede no closer.
+        codes = [(code.start(1), code.end()) for code in InlineCode.pattern.finditer(string)]
+        tildes = []
+        code = 0
+        for found in re.finditer('(?=~~)', string):
+            start = found.start()
+            while code < len(codes) and codes[code][1] <= start:
+                code += 1
+            if not _escaped(string, start) and not (code < len(codes) and codes[code][0] < start):
+                tildes.append(start)
+        openers = [start for start in tildes if start + 2 < len(string) and not string[start + 2].isspace()]
+        closers = [start for start in tildes if not string[start - 1].isspace()]
+        position = 0
+        for start in openers:
+            if start < position:
+                continue
+            index = bisect.bisect_left(closers, start + 3)
+            if index < len(closers):
+                position = closers[index] + 2
+                yield cls.pattern.fullmatch(string, start, position)
 
 
 class Image(SpanToken):

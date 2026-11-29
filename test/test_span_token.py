@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from mistletoe import markdown
 from mistletoe import span_token
 
 
@@ -116,6 +117,23 @@ class TestStrikethrough(TestBranchToken):
         tokens = iter(span_token.tokenize_inner('~~one~~ ~~two~~'))
         self._test_token(next(tokens), 'one')
         self._test_token(next(tokens), 'two')
+
+
+class TestStrikethroughDelimiters(unittest.TestCase):
+    def test_tildes_in_a_code_span_open_nothing(self):
+        self.assertEqual(markdown('`~~` and ~~x~~\n'),
+                         '<p><code>~~</code> and <del>x</del></p>\n')
+
+    def test_escaped_backslash_before_tildes(self):
+        self.assertEqual(markdown('a\\\\~~s~~\n'), '<p>a\\<del>s</del></p>\n')
+
+    def test_escaped_tilde_does_not_close(self):
+        self.assertEqual(markdown('~~a\\~~~\n'), '<p><del>a~</del></p>\n')
+
+    def test_strikethrough_in_strong_and_after_it(self):
+        self.assertEqual(
+            markdown('**~~a~~** and ~~b~~\n'),
+            '<p><strong><del>a</del></strong> and <del>b</del></p>\n')
 
 
 class TestLink(TestBranchToken):
