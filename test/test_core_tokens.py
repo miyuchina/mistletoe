@@ -1,19 +1,263 @@
+import ast
+import inspect
+import operator
+import re
+import types
 from unittest import TestCase
-from time import perf_counter
-from mistletoe import markdown
+from unittest.mock import patch
+from mistletoe import core_tokens, markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
         is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
 
+SEQUENCES = (str, list, tuple)
+COMPARE = {'Eq': operator.eq, 'NotEq': operator.ne, 'Lt': operator.lt,
+           'LtE': operator.le, 'Gt': operator.gt, 'GtE': operator.ge,
+           'Is': operator.is_, 'IsNot': operator.is_not,
+           'In': lambda a, b: a in b, 'NotIn': lambda a, b: a not in b}
+
+
+def size(value):
+    return len(value) if isinstance(value, SEQUENCES) else 0
+
+
+def popped(items, args):
+    # list.pop moves the items after the one it takes; `items` has lost it.
+    at = operator.index(args[0]) % (len(items) + 1) if args else len(items)
+    return len(items) - at + 1
+
+
+# What each built-in that core_tokens calls while rendering costs: the most
+# elements it can read, copy or move, given its receiver r, its arguments a
+# and its result x. A built-in missing here stops the count with a KeyError
+# that names it.
+PRICES = {
+    len: lambda r, a, x: 1, ord: lambda r, a, x: 1, hasattr: lambda r, a, x: 1,
+    iter: lambda r, a, x: 1, next: lambda r, a, x: 1, range: lambda r, a, x: 1,
+    enumerate: lambda r, a, x: 1,
+    (list, 'append'): lambda r, a, x: 1,
+    (list, 'pop'): lambda r, a, x: popped(r, a),
+    (list, 'remove'): lambda r, a, x: len(r) + 1,
+    (str, 'strip'): lambda r, a, x: len(r),
+    (str, 'split'): lambda r, a, x: len(r),
+    (str, 'casefold'): lambda r, a, x: len(r),
+    (str, 'startswith'): lambda r, a, x: max(map(len, a[0] if isinstance(a[0], tuple) else [a[0]])),
+    (str, 'join'): lambda r, a, x: len(x),
+    (dict, 'get'): lambda r, a, x: max(1, size(a[0])),
+    (re.Match, 'start'): lambda r, a, x: 1,
+    (re.Match, 'end'): lambda r, a, x: 1,
+    # A search or match reads from where it starts to the end of its match, or
+    # of the string when there is none; finditer's are counted as they run.
+    (re.Pattern, 'search'): lambda r, a, x: (x.end() if x else len(a[0])) - (a[1] if a[1:] else 0),
+    (re.Pattern, 'match'): lambda r, a, x: (x.end() if x else len(a[0])) - (a[1] if a[1:] else 0),
+    (re.Pattern, 'finditer'): lambda r, a, x: 0,
+}
+
+
+class Work:
+    """The operations the rewritten core_tokens reports, counted."""
+
+    def __init__(self, codes, classes):
+        self.codes = codes
+        self.classes = classes
+        self.count = 0
+
+    def step(self):
+        self.count += 1
+
+    def sliced(self, value, index):
+        # A slice copies what it returns, unless that is the value itself.
+        result = value[index]
+        self.count += 0 if result is value else len(result)
+        return result
+
+    def built(self, value):
+        self.count += size(value)
+        return value
+
+    def compare(self, left, op, right):
+        if op in ('In', 'NotIn'):
+            # A set or dict hashes the item; a sequence is searched in full.
+            self.count += max(1, size(left)) if isinstance(right, (set, frozenset, dict)) else len(right)
+        elif op not in ('Is', 'IsNot') and isinstance(left, SEQUENCES) and isinstance(right, SEQUENCES):
+            self.count += min(len(left), len(right))
+        return COMPARE[op](left, right)
+
+    def delete(self, items, index):
+        # del removes the items it names and moves the ones after them.
+        span = range(*index.indices(len(items))) if isinstance(index, slice) else [index % len(items)]
+        self.count += len(items) - span[0] if span else 0
+        del items[index]
+
+    def assign(self, items, index, value):
+        # A slice assignment writes its new items and moves the ones after it.
+        value = list(value)
+        self.count += len(items) - index.indices(len(items))[0] + len(value)
+        items[index] = value
+
+    def number(self, value):
+        return operator.index(value)
+
+    def each(self, iterable):
+        for item in iterable:
+            self.count += 1
+            yield item
+
+    def searched(self, matches, string, pos=0):
+        for match in matches:
+            self.count += match.end() - pos
+            pos = match.end()
+            yield match
+        self.count += len(string) - pos
+
+    def call(self, function, *args, **kwargs):
+        result = function(*args, **kwargs)
+        code = getattr(getattr(function, '__func__', function), '__code__', None)
+        if code in self.codes or function in self.classes:
+            # Python code of core_tokens: its own statements are counted.
+            self.count += 1
+            return result
+        receiver = getattr(function, '__self__', None)
+        # A method is priced by the type it belongs to: the receiver's type, or
+        # the receiver itself for a class method such as dict.fromkeys.
+        key = function if receiver is None or isinstance(receiver, types.ModuleType) \
+            else (receiver if isinstance(receiver, type) else type(receiver), function.__name__)
+        self.count += PRICES[key](receiver, args, result)
+        return self.searched(result, *args) if key == (re.Pattern, 'finditer') else result
+
+
+def at(node, new):
+    # On the first line of `node` only: CPython puts an attribute's load on
+    # its last line, and the rewritten code must report the lines it did.
+    new.lineno = new.end_lineno = node.lineno
+    new.col_offset = new.end_col_offset = node.col_offset
+    return new
+
+
+def hook(name, node, *args):
+    function = at(node, ast.Attribute(at(node, ast.Name('_work', ast.Load())), name, ast.Load()))
+    return at(node, ast.Call(function, list(args), []))
+
+
+def as_slice(node):
+    parts = [part or at(node, ast.Constant(None)) for part in (node.lower, node.upper, node.step)]
+    return at(node, ast.Call(at(node, ast.Name('slice', ast.Load())), parts, []))
+
+
+def runs(node, index, statement):
+    # A docstring, a global and a nonlocal compile to no instructions.
+    docstring = index == 0 and isinstance(node, ast.FunctionDef) and isinstance(statement, ast.Expr) \
+        and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str)
+    return not (docstring or isinstance(statement, (ast.Global, ast.Nonlocal)))
+
+
+class Priced(ast.NodeTransformer):
+    """Rewrite core_tokens so that each statement that runs, and each
+    operation in it, reports to `_work`."""
+
+    def generic_visit(self, node):
+        assert not isinstance(node, ast.Starred), 'no price for unpacking'
+        super().generic_visit(node)
+        for field, value in ast.iter_fields(node):
+            if value and isinstance(value, list) and isinstance(value[0], ast.stmt) \
+                    and not isinstance(node, (ast.Module, ast.ClassDef)):
+                setattr(node, field, [s for index, statement in enumerate(value) for s in (
+                    [at(statement, ast.Expr(hook('step', statement))), statement]
+                    if runs(node, index, statement) else [statement])])
+        return node
+
+    def visit_Subscript(self, node):
+        self.generic_visit(node)
+        if isinstance(node.slice, ast.Slice) and isinstance(node.ctx, ast.Load):
+            return hook('sliced', node, node.value, as_slice(node.slice))
+        return node
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        stored = [t for t in node.targets if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Slice)]
+        if not stored:
+            return node
+        assert node.targets == stored[:1], 'no price for assigning a slice among other targets'
+        return at(node, ast.Expr(hook('assign', node, stored[0].value, as_slice(stored[0].slice), node.value)))
+
+    def visit_Delete(self, node):
+        self.generic_visit(node)
+        return [ast.copy_location(ast.Delete([target]), node) if not isinstance(target, ast.Subscript)
+                else at(node, ast.Expr(hook('delete', node, target.value, as_slice(target.slice)
+                                            if isinstance(target.slice, ast.Slice) else target.slice)))
+                for target in node.targets]
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        assert len(node.ops) == 1, 'no price for a chained comparison'
+        return hook('compare', node, node.left, at(node, ast.Constant(type(node.ops[0]).__name__)),
+                    node.comparators[0])
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        return hook('built', node, node)
+
+    visit_JoinedStr = visit_BinOp
+
+    def visit_AugAssign(self, node):
+        self.generic_visit(node)
+        assert not isinstance(getattr(node.target, 'slice', None), ast.Slice), 'no price for this assignment'
+        node.value = hook('number', node.value, node.value)
+        return node
+
+    def visit_comprehension(self, node):
+        self.generic_visit(node)
+        node.iter = hook('each', node.iter, node.iter)
+        return node
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        call = hook('call', node, node.func, *node.args)
+        call.keywords = node.keywords
+        return call
+
+
+def work_of(source):
+    """The operations core_tokens performs to render `source`: one for each of
+    its statements that runs, and for each operation in them whose cost grows
+    with its operands, the most elements that operation can read, copy or
+    move, whether in Python or in C."""
+    tree = ast.fix_missing_locations(Priced().visit(ast.parse(inspect.getsource(core_tokens))))
+    todo, priced = [compile(tree, core_tokens.__file__, 'exec')], {}
+    while todo:
+        for const in todo.pop().co_consts:
+            if isinstance(const, types.CodeType):
+                priced[const.co_name, const.co_firstlineno] = const
+                todo.append(const)
+    owned = [value for value in vars(core_tokens).values()
+             if getattr(value, '__module__', None) == core_tokens.__name__]
+    functions = [f for value in owned
+                 for f in (vars(value).values() if isinstance(value, type) else [value])
+                 if isinstance(f, types.FunctionType)]
+    originals = [f.__code__ for f in functions]
+    work = Work(set(priced.values()), {value for value in owned if isinstance(value, type)})
+    try:
+        for f, code in zip(functions, originals):
+            f.__code__ = priced[code.co_name, code.co_firstlineno]
+        with patch.object(core_tokens, '_work', work, create=True):
+            markdown(source)
+    finally:
+        for f, code in zip(functions, originals):
+            f.__code__ = code
+    return work.count
+
 
 class TestCoreTokens(TestCase):
-    def test_balanced_brackets_complete_promptly(self):
-        source = '[' * 31000 + ']' * 31000
+    def test_balanced_brackets_take_linear_work(self):
+        # Doubling the brackets doubles the work; a quadratic parse would
+        # quadruple it.
         for reference in ('', '\n\n[ref]: /url\n'):
             with self.subTest(reference=bool(reference)):
-                start = perf_counter()
-                rendered = markdown(source + reference)
-                self.assertLess(perf_counter() - start, 5)
-                self.assertEqual(rendered, '<p>{}</p>\n'.format(source))
+                small, large = (work_of('[' * n + ']' * n + reference)
+                                for n in (1000, 2000))
+                self.assertLess(large, 3 * small)
+                source = '[' * 31000 + ']' * 31000
+                self.assertEqual(markdown(source + reference),
+                                 '<p>{}</p>\n'.format(source))
 
     def test_reference_links_with_nested_brackets(self):
         source = '[ref] [[ref]] [a][ref] [ref][]\n\n[ref]: /url\n'
@@ -36,6 +280,59 @@ class TestCoreTokens(TestCase):
             markdown('[x](u`v) `good`'),
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
+
+    def test_emphasis_takes_linear_work(self):
+        # A linear parse doubles the work when n doubles. Copying or shifting the
+        # delimiters still to come at every closer, or copying each match's text,
+        # makes it grow faster; on these inputs, 3.0 to 3.5 times.
+        cases = [
+            ('pairs', lambda n: '*a* ' * n, 250),
+            ('strong pairs', lambda n: '**a** ' * n, 250),
+            ('nested', lambda n: '*a ' * n + 'b' + ' a*' * n, 100),
+            ('closers', lambda n: 'a* ' * n, 250),
+            ('pairs after openers', lambda n: '*a ' * n + '*b* ' * n, 250),
+            ('pairs in a link', lambda n: '[' + '*a* ' * n + '](b)', 250),
+        ]
+        for name, shape, n in cases:
+            with self.subTest(name):
+                small, large = (work_of(shape(size)) for size in (n, 2 * n))
+                self.assertLess(large, 2.5 * small)
+
+    def test_nested_image_texts_are_not_copied(self):
+        # Each image's text holds every image inside it, so copying it when the match
+        # is made grows with the text times the depth squared, and the work for twice
+        # the depth more than triples. The destination and label scans, which grow with
+        # the depth squared alone, are outweighed when the texts are long.
+        m = 500
+        cases = [
+            ('inline', lambda n: ('![' + 'x' * m) * n + '](c)' * n),
+            ('reference', lambda n: ('![' + 'x' * m) * n + '][r]' * n + '\n\n[r]: /u\n'),
+        ]
+        for name, source in cases:
+            with self.subTest(name):
+                small, large = (work_of(source(n)) for n in (100, 200))
+                self.assertLess(large, 2.5 * small)
+
+    def test_emphasis_pairs_as_commonmark_says(self):
+        # Each output is what CommonMark gives, and each changes if process_emphasis reads on
+        # from the wrong delimiter after a match, keeps a delimiter it should drop, or looks for
+        # an opener too far down or outside the link it is processing.
+        cases = [
+            ('(b)_*__*_', '<p>(b)<em><em>__</em></em></p>\n'),
+            ('**a__*[**"', '<p><strong>a__*[</strong>"</p>\n'),
+            ('**_*__*', '<p>**_<em>__</em></p>\n'),
+            ('a*_[_](b)*', '<p>a*_<a href="b">_</a>*</p>\n'),
+            ('*" **"*', '<p>*" *<em>"</em></p>\n'),
+            ('[**(b)  ![****__]* [', '<p>[**(b)  ![***<em>__]</em> [</p>\n'),
+        ]
+        for source, html in cases:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source + '\n'), html)
+
+    def test_match_obj_reads_a_text_left_out_from_its_string(self):
+        match = MatchObj(0, 5, (1, 4, core_tokens.UNREAD), (-1, -1, None), string='*abc*')
+        self.assertEqual(match.fields, ((1, 4, 'abc'), (-1, -1, None)))
+        self.assertEqual((match.start(1), match.end(1), match.group(1), match.group(2)), (1, 4, 'abc', None))
 
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
