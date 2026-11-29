@@ -491,6 +491,19 @@ class TestTable(unittest.TestCase):
         self.assertIsInstance(token, block_token.Paragraph)
 
 
+class TestTableCellCount(unittest.TestCase):
+    # GFM example 203: the header row must match the delimiter row in cells.
+    def test_header_and_delimiter_rows_differ(self):
+        for source in ['| a | b |\n| - |\n| c |\n',
+                       '| a |\n| - | - |\n| c |\n']:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source),
+                                 '<p>{}</p>\n'.format(source[:-1]))
+
+    def test_short_body_row_still_makes_a_table(self):
+        self.assertIn('<table>', markdown('| a | b |\n| - | - |\n| c |\n'))
+
+
 class TestTableRow(unittest.TestCase):
     def test_match(self):
         with patch('mistletoe.block_token.TableCell') as mock:
