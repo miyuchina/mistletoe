@@ -63,6 +63,32 @@ def reset_tokens():
     _token_types = [globals()[cls_name] for cls_name in __all__]
 
 
+def _escaped(string, index):
+    """
+    Whether a backslash escapes the character at `index`: an odd number of
+    backslashes comes right before it.
+    """
+    count = 0
+    while count < index and string[index - count - 1] == '\\':
+        count += 1
+    return count % 2 == 1
+
+
+def _unescaped(pattern, string):
+    """
+    The matches of `pattern` in `string` that start at a character no backslash
+    escapes. A pattern cannot tell an escaped backslash from an escaping one
+    with a lookbehind, since Python's lookbehinds have a fixed width.
+    """
+    match = pattern.search(string)
+    while match is not None:
+        if _escaped(string, match.start()):
+            match = pattern.search(string, match.start() + 1)
+        else:
+            yield match
+            match = pattern.search(string, match.end())
+
+
 class SpanToken(token.Token):
     children: Optional[Iterable['SpanToken']]
     pattern: re.Pattern[str]
@@ -220,8 +246,12 @@ class AutoLink(SpanToken):
     children: Sequence['RawText']
 
     repr_attributes = ("target", "mailto")
-    pattern = re.compile(r"(?<!\\)(?:\\\\)*<(([A-Za-z][A-Za-z0-9+.-]{1,31}):[^ <>]*?|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>")
+    pattern = re.compile(r"<(([A-Za-z][A-Za-z0-9+.-]{1,31}):[^ <>]*?|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>")
     parse_inner = False
+
+    @classmethod
+    def find(cls, string):
+        return _unescaped(cls.pattern, string)
 
     def __init__(self, match):
         content = match.group(self.parse_group)
@@ -266,6 +296,15 @@ class LineBreak(SpanToken):
     parse_inner = False
     parse_group = 0
 
+    @classmethod
+    def find(cls, string):
+        for match in cls.pattern.finditer(string):
+            if match.group(1) == '\\' and _escaped(string, match.start()):
+                # the backslash is text: only the line ending is a break, a soft one
+                yield cls.pattern.match(string, match.end() - 1)
+            else:
+                yield match
+
     def __init__(self, match):
         self.content = match.group(1)
         self.soft = not self.content.startswith(('  ', '\\'))
@@ -296,12 +335,12 @@ _tags = {'address', 'article', 'aside', 'base', 'basefont', 'blockquote',
 _tag   = r'[A-Za-z][A-Za-z0-9-]*'  # noqa: E221
 _attrs = r'(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"\'=<>`]+|\'[^\']*?\'|"[^\"]*?"))?)*'
 
-_open_tag    = r'(?<!\\)<' + _tag + _attrs + r'\s*/?>'  # noqa: E221
-_closing_tag = r'(?<!\\)</' + _tag + r'\s*>'
-_comment     = r'(?<!\\)<!--(?!>|->)(?:(?!--).)+?(?<!-)-->'  # noqa: E221
-_instruction = r'(?<!\\)<\?.+?\?>'
-_declaration = r'(?<!\\)<![A-Z].+?>'
-_cdata       = r'(?<!\\)<!\[CDATA.+?\]\]>'  # noqa: E221
+_open_tag    = r'<' + _tag + _attrs + r'\s*/?>'  # noqa: E221
+_closing_tag = r'</' + _tag + r'\s*>'
+_comment     = r'<!--(?!>|->)(?:(?!--).)+?(?<!-)-->'  # noqa: E221
+_instruction = r'<\?.+?\?>'
+_declaration = r'<![A-Z].+?>'
+_cdata       = r'<!\[CDATA.+?\]\]>'  # noqa: E221
 
 
 class HtmlSpan(SpanToken):
@@ -317,6 +356,10 @@ class HtmlSpan(SpanToken):
                                    re.DOTALL)
     parse_inner = False
     parse_group = 0
+
+    @classmethod
+    def find(cls, string):
+        return _unescaped(cls.pattern, string)
 
 
 HTMLSpan = HtmlSpan

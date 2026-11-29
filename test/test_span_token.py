@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from mistletoe import markdown
 from mistletoe import span_token
 
 
@@ -163,6 +164,24 @@ class TestEscapeSequence(TestBranchToken):
         self._test_token(next(tokens), 'some ', children=False)
         self._test_token(next(tokens), '*')
         self._test_token(next(tokens), 'text*', children=False)
+
+
+class TestEscapedBackslashBeforeToken(unittest.TestCase):
+    # An escaped backslash is text, so the token after it still starts.
+    def test_render(self):
+        link = '<a href="http://x.org">http://x.org</a>'
+        for source, html in [
+            ('a\\\\<http://x.org>', 'a\\' + link),
+            ('a\\\\\\\\<http://x.org>', 'a\\\\' + link),
+            ('a\\\\<span>b</span>', 'a\\<span>b</span>'),
+            ('a\\\\<!-- c -->', 'a\\<!-- c -->'),
+            ('a\\\\\nb', 'a\\\nb'),
+            ('a\\\nb', 'a<br />\nb'),
+            ('\\<http://x.org>', '&lt;http://x.org&gt;'),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source + '\n'),
+                                 '<p>{}</p>\n'.format(html))
 
 
 class TestRawText(unittest.TestCase):
