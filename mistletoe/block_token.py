@@ -515,7 +515,7 @@ class List(BlockToken):
     nesting_container = True
 
     repr_attributes = BlockToken.repr_attributes + ("loose", "start")
-    pattern = re.compile(r' {0,3}(?:\d{1,9}[.)]|[+\-*])(?:[ \t]*$|[ \t]+)')
+    pattern = re.compile(r' {0,3}(?:[0-9]{1,9}[.)]|[+\-*])(?:[ \t]*$|[ \t]+)')
 
     def __init__(self, matches):
         self.children = [ListItem(*match) for match in matches]
@@ -591,7 +591,7 @@ class ListItem(BlockToken):
     children: Sequence[BlockToken]
 
     repr_attributes = BlockToken.repr_attributes + ("leader", "indentation", "prepend", "loose", "tasklist_marker")
-    pattern = re.compile(r'( {0,3})(\d{1,9}[.)]|[+\-*])($|\s+)')
+    pattern = re.compile(r'( {0,3})([0-9]{1,9}[.)]|[+\-*])($|\s+)')
     tasklist_pattern = re.compile(r'(\[[xX ]\])\s+')
     continuation_pattern = re.compile(r'([ \t]*)(\S.*\n|\n)')
 
@@ -601,7 +601,7 @@ class ListItem(BlockToken):
         self.indentation = indentation
         self.prepend = prepend
         self.children = tokenizer.make_tokens(parse_buffer)
-        self.tasklist_marker = ( # From GFM spec, it can only be a tasklist_marker if first child is paragraph
+        self.tasklist_marker = (  # From GFM spec, it can only be a tasklist_marker if first child is paragraph
             tasklist_marker
             if len(self.children) > 0 and isinstance(self.children[0], Paragraph)
             else None
