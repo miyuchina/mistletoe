@@ -279,6 +279,20 @@ class TestHtmlSpan(unittest.TestCase):
         html = [token.content for token in tokens if isinstance(token, span_token.HtmlSpan)]
         self.assertEqual(['<? a <!-- ?>'], html)
 
+    def test_tag_spanning_a_comment_opener_wins_over_a_later_tag(self):
+        raw = 'foo <? a <b> <!-- ?> b -->'
+        tokens = span_token.tokenize_inner(raw)
+        html = [token.content for token in tokens if isinstance(token, span_token.HtmlSpan)]
+        self.assertEqual(['<? a <b> <!-- ?>'], html)
+
+    def test_processing_instruction_openers_before_a_comment(self):
+        raw = 'foo ' + '<?' * 32000 + ' <!-- x --> ?>'
+        started = time.perf_counter()
+        tokens = span_token.tokenize_inner(raw)
+        self.assertLess(time.perf_counter() - started, 0.5)
+        html = [token.content for token in tokens if isinstance(token, span_token.HtmlSpan)]
+        self.assertEqual([raw[4:]], html)
+
 
 class TestRemoveToken(unittest.TestCase):
     def setUp(self):
