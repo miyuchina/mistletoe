@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from mistletoe import markdown
 from mistletoe import span_token
 
 
@@ -147,6 +148,15 @@ class TestLink(TestBranchToken):
     def test_parse_angle_bracketed_inline_link_with_space(self):
         self._test_parse(span_token.Link, '[link](</my uri> \'a title\')',
             'link', target='/my uri', title='a title')
+
+
+class TestLinkDestinationControlCharacters(unittest.TestCase):
+    def test_no_control_character_escaped_or_not(self):
+        # CommonMark 6.3: a link destination does not include ASCII control
+        # characters, so each of these stays text.
+        for source in ('[a](b\x01c)', '[a](b\\\x01c)', '[a](b\x7fc)'):
+            with self.subTest(source=source):
+                self.assertEqual(markdown(source), '<p>{}</p>\n'.format(source))
 
 
 class TestAutoLink(TestBranchToken):
