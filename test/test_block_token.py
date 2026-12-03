@@ -650,6 +650,25 @@ class TestDocument(unittest.TestCase):
         self.assertIsInstance(document.children[0], block_token.Paragraph)
         self.assertEqual(len(document.children), 1)
 
+    def test_unicode_separators_are_not_line_endings(self):
+        for separator in ('\u2028', '\u2029', '\x85', '\x0b', '\x0c',
+                          '\x1c', '\x1d', '\x1e'):
+            with self.subTest(separator=repr(separator)):
+                source = 'a' + separator + 'b\n\n# c\n'
+                expected = '<p>a' + separator + 'b</p>\n<h1>c</h1>\n'
+                self.assertEqual(markdown(source), expected)
+                document = block_token.Document(source)
+                self.assertEqual([child.line_number for child in document.children],
+                                 [1, 3])
+
+    def test_commonmark_line_endings(self):
+        for ending in ('\n', '\r', '\r\n'):
+            with self.subTest(ending=repr(ending)):
+                source = ending.join(('a', '', '# c', ''))
+                document = block_token.Document(source)
+                self.assertEqual([child.line_number for child in document.children],
+                                 [1, 3])
+
 
 class TestThematicBreak(unittest.TestCase):
     def test_match(self):
