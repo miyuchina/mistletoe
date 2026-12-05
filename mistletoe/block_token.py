@@ -183,18 +183,7 @@ class Heading(BlockToken):
 
     def __init__(self, match):
         self.level, content, self.closing_sequence = match
-        self._content = content
         super().__init__(content, span_token.tokenize_inner)
-
-    @property
-    def content(self):
-        """The raw text of the heading line.
-
-        Stored per-instance rather than as a class attribute mutated by
-        ``start()`` on every parse, which used to make every heading report
-        the last heading's text (see #212).
-        """
-        return self._content
 
     @classmethod
     def start(cls, line):
