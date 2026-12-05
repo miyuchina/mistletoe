@@ -204,32 +204,36 @@ class TestParagraph(TestToken):
         self.assertIsInstance(token1, block_token.SetextHeading)
 
 
-class TestListItem(unittest.TestCase):
-    def test_parse_marker(self):
-        lines = ['- foo\n',
-                 '   *    bar\n',
-                 ' + baz\n',
-                 '1. item 1\n',
-                 '2) item 2\n',
-                 '123456789. item x\n',
-                 '*\n']
-        for line in lines:
-            self.assertTrue(block_token.ListItem.parse_marker(line))
-        bad_lines = ['> foo\n',
-                     '1item 1\n',
-                     '2| item 2\n',
-                     '1234567890. item x\n',
-                     '１. fullwidth digit\n',
-                     '١) Arabic-Indic digit\n',
-                     '1２. mixed digits\n',
-                     '. no number\n',
-                     ') no number\n',
-                     ')\n',
-                     '    * too many spaces\n']
-        for line in bad_lines:
-            self.assertFalse(block_token.ListItem.parse_marker(line))
+class TestListAndListItem(unittest.TestCase):
+    def test_list_and_item_marker_parsing_accepts_only_valid_markers(self):
+        valid_lines = ['- foo\n',
+                       '   *    bar\n',
+                       ' + baz\n',
+                       '1. item 1\n',
+                       '2) item 2\n',
+                       '123456789. item x\n',
+                       '*\n']
+        for line in valid_lines:
+            with self.subTest(line=line):
+                self.assertTrue(block_token.ListItem.parse_marker(line))
+                self.assertIsNotNone(block_token.List.start(line))
+        invalid_lines = ['> foo\n',
+                         '1item 1\n',
+                         '2| item 2\n',
+                         '1234567890. item x\n',
+                         '１. fullwidth digit\n',
+                         '١) Arabic-Indic digit\n',
+                         '1２. mixed digits\n',
+                         '. no number\n',
+                         ') no number\n',
+                         ')\n',
+                         '    * too many spaces\n']
+        for line in invalid_lines:
+            with self.subTest(line=line):
+                self.assertFalse(block_token.ListItem.parse_marker(line))
+                self.assertIsNone(block_token.List.start(line))
 
-    def test_tokenize(self):
+    def test_list_item_parses_paragraph_and_indented_code(self):
         lines = [' -    foo\n',
                  '   bar\n',
                  '\n',
@@ -239,14 +243,71 @@ class TestListItem(unittest.TestCase):
         self.assertTrue('foo' in token1)
         self.assertIsInstance(token2, block_token.BlockCode)
 
-    def test_sublist(self):
+    def test_blank_line_inside_fenced_code_does_not_make_item_loose(self):
         lines = ['- foo\n',
-                 '  - bar\n']
-        token1, token2 = block_token.tokenize(lines)[0].children[0].children
-        self.assertIsInstance(token1, block_token.Paragraph)
-        self.assertIsInstance(token2, block_token.List)
+                 '  ~~~\n',
+                 '  bar\n',
+                 '  \n',
+                 '  baz\n'
+                 '  ~~~\n']
+        list_item = block_token.tokenize(lines)[0].children[0]
+        self.assertEqual(list_item.loose, False)
 
-    def test_deep_list(self):
+    def test_blank_line_after_list_does_not_make_item_loose(self):
+        lines = ['- foo\n',
+                 '\n',
+                 '# bar\n']
+        list_item = block_token.tokenize(lines)[0].children[0]
+        self.assertEqual(list_item.loose, False)
+
+    def test_list_item_parses_interleaved_code_and_paragraph_blocks(self):
+        lines = ['1.      indented code\n',
+                 '\n',
+                 '   paragraph\n',
+                 '\n',
+                 '       more code\n']
+        tokens = block_token.tokenize(lines)
+        self.assertEqual(len(tokens), 1)
+        self.assertIsInstance(tokens[0], block_token.List)
+        self.assertEqual(len(tokens[0].children), 1)
+        self.assertIsInstance(tokens[0].children[0].children[0], block_token.BlockCode)
+        self.assertEqual(' indented code\n', tokens[0].children[0].children[0].children[0].content)
+        self.assertIsInstance(tokens[0].children[0].children[1], block_token.Paragraph)
+        self.assertIsInstance(tokens[0].children[0].children[2], block_token.BlockCode)
+
+
+class TestList(unittest.TestCase):
+    def test_different_markers_start_separate_lists(self):
+        lines = ['- foo\n',
+                 '* bar\n',
+                 '1. baz\n',
+                 '2) spam\n']
+        l1, l2, l3, l4 = block_token.tokenize(lines)
+        self.assertIsInstance(l1, block_token.List)
+        self.assertTrue('foo' in l1)
+        self.assertIsInstance(l2, block_token.List)
+        self.assertTrue('bar' in l2)
+        self.assertIsInstance(l3, block_token.List)
+        self.assertTrue('baz' in l3)
+        self.assertIsInstance(l4, block_token.List)
+        self.assertTrue('spam' in l4)
+
+    def test_indented_item_starts_nested_list(self):
+        for nested_marker in ('-', '+'):
+            with self.subTest(nested_marker=nested_marker):
+                lines = ['- foo\n',
+                         '  {} bar\n'.format(nested_marker)]
+                token, = block_token.tokenize(lines)
+                self.assertIsInstance(token, block_token.List)
+                item, = token.children
+                self.assertIsInstance(item, block_token.ListItem)
+                paragraph, nested_list = item.children
+                self.assertIsInstance(paragraph, block_token.Paragraph)
+                self.assertIsInstance(nested_list, block_token.List)
+                nested_item, = nested_list.children
+                self.assertEqual(nested_item.leader, nested_marker)
+
+    def test_nested_list_items_parse_at_multiple_depths(self):
         lines = ['- foo\n',
                  '  - bar\n',
                  '    - baz\n']
@@ -259,23 +320,6 @@ class TestListItem(unittest.TestCase):
         self.assertTrue('bar' in ptoken)
         self.assertIsInstance(ltoken, block_token.List)
         self.assertTrue('baz' in ltoken)
-
-    def test_loose_list(self):
-        lines = ['- foo\n',
-                 '  ~~~\n',
-                 '  bar\n',
-                 '  \n',
-                 '  baz\n'
-                 '  ~~~\n']
-        list_item = block_token.tokenize(lines)[0].children[0]
-        self.assertEqual(list_item.loose, False)
-
-    def test_tight_list(self):
-        lines = ['- foo\n',
-                 '\n',
-                 '# bar\n']
-        list_item = block_token.tokenize(lines)[0].children[0]
-        self.assertEqual(list_item.loose, False)
 
     def test_tabbed_list_items(self):
         # according to the CommonMark spec:
@@ -336,44 +380,6 @@ class TestListItem(unittest.TestCase):
         self.assertIsInstance(tokens[0], block_token.List)
         self.assertEqual(len(tokens[0].children), 3)
         self.assertTrue(tokens[0].loose)
-
-    def test_list_with_code_block(self):
-        lines = ['1.      indented code\n',
-                 '\n',
-                 '   paragraph\n',
-                 '\n',
-                 '       more code\n']
-        tokens = block_token.tokenize(lines)
-        self.assertEqual(len(tokens), 1)
-        self.assertIsInstance(tokens[0], block_token.List)
-        self.assertEqual(len(tokens[0].children), 1)
-        self.assertIsInstance(tokens[0].children[0].children[0], block_token.BlockCode)
-        self.assertEqual(' indented code\n', tokens[0].children[0].children[0].children[0].content)
-        self.assertIsInstance(tokens[0].children[0].children[1], block_token.Paragraph)
-        self.assertIsInstance(tokens[0].children[0].children[2], block_token.BlockCode)
-
-
-class TestList(unittest.TestCase):
-    def test_different_markers(self):
-        lines = ['- foo\n',
-                 '* bar\n',
-                 '1. baz\n',
-                 '2) spam\n']
-        l1, l2, l3, l4 = block_token.tokenize(lines)
-        self.assertIsInstance(l1, block_token.List)
-        self.assertTrue('foo' in l1)
-        self.assertIsInstance(l2, block_token.List)
-        self.assertTrue('bar' in l2)
-        self.assertIsInstance(l3, block_token.List)
-        self.assertTrue('baz' in l3)
-        self.assertIsInstance(l4, block_token.List)
-        self.assertTrue('spam' in l4)
-
-    def test_sublist(self):
-        lines = ['- foo\n',
-                 '  + bar\n']
-        token, = block_token.tokenize(lines)
-        self.assertIsInstance(token, block_token.List)
 
 
 class TestBlockNestingLimit(unittest.TestCase):
