@@ -38,7 +38,7 @@ def _escape_link_part(text: str, special: Iterable[int]) -> str:
 def _escape_link_dest(dest: str, angle_brackets: bool) -> str:
     if angle_brackets:
         return _escape_link_part(dest, (i for i, c in enumerate(dest) if c in "<>"))
-    unbalanced = []
+    special = set()
     opened = []
     for i, c in enumerate(dest):
         if c == "(":
@@ -47,8 +47,9 @@ def _escape_link_dest(dest: str, angle_brackets: bool) -> str:
             if opened:
                 opened.pop()
             else:
-                unbalanced.append(i)
-    return _escape_link_part(dest, unbalanced + opened)
+                special.add(i)
+    special.update(opened)
+    return _escape_link_part(dest, special)
 
 
 def _escape_link_title(title: str, delimiter: str) -> str:
@@ -239,13 +240,13 @@ class MarkdownRenderer(BaseRenderer):
 
         if token.dest_type == "uri" or token.dest_type == "angle_uri":
             # "[" description "](" dest_part [" " title] ")"
-            # the parser resolved the escapes and entities of the destination
+            yield Fragment("(")
+            # The parser resolved the escapes and entities of the destination
             # and the title, so they are escaped again here.
             angle_brackets = token.dest_type == "angle_uri" or any(
                 c.isspace() or ord(c) < 0x20 for c in target
             )
             dest_part = _escape_link_dest(target, angle_brackets)
-            yield Fragment("(")
             yield Fragment("<" + dest_part + ">" if angle_brackets else dest_part)
             if token.title:
                 yield from (

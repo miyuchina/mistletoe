@@ -106,6 +106,14 @@ class TestMarkdownRenderer(unittest.TestCase):
         ]
         self.assertEqual(output, "".join(expected))
 
+    def test_link_backslashes_and_ampersands_left_alone(self):
+        input = [
+            "[backslash before a letter, bare ampersand](C:\\dir&x)\n",
+            "[same in a title](#url \"a\\b & c\")\n",
+        ]
+        output = self.roundtrip(input)
+        self.assertEqual(output, "".join(input))
+
     def test_link_dest_with_whitespace(self):
         # a space in the destination can only come from an entity, and needs angle brackets,
         # so that "bar" won't be interpreted as a link label
