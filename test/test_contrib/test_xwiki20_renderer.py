@@ -117,6 +117,12 @@ Use this feature with //caution//. See {{Wikipedia article="SomeArticle"/}}. {{t
     def test_render__empty_list_item(self):
         self.markdownResultTest('-\n', '* \n\n')
 
+    def test_render__empty_quote(self):
+        self.markdownResultTest('>\n', '\n')
+
+    def test_render__empty_quote_in_list_item(self):
+        self.markdownResultTest('- >\n', '* \n\n')
+
     @filesBasedTest
     def test_render__basic_blocks(self):
         pass
