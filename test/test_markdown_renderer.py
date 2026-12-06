@@ -90,32 +90,49 @@ class TestMarkdownRenderer(unittest.TestCase):
         output = self.roundtrip(input)
         self.assertEqual(output, "".join(input))
 
-    def test_link_escapes(self):
-        # the parser resolves escapes and entities in the destination and the title,
-        # so the renderer has to put back the ones that matter.
+    def test_link_dest_escapes(self):
         input = [
-            "[link](foo\\(and\\(bar\\))\n",
-            "[link](foo\\):)\n",
-            "[link](/url \"title \\\"&quot;\")\n",
-            "[link](foo&amp;quot;bar 'it\\'s (here)')\n",
-            "![image](<a\\<b> (p\\)q))\n",
-            "[link](foo\\\\)\n",
+            "[unbalanced open](foo\\(and\\(bar\\))\n",
+            "[unbalanced closing](foo\\):)\n",
+            "[trailing backslash](foo\\\\)\n",
+            "[entities](foo&amp;quot;bar)\n",
         ]
         output = self.roundtrip(input)
         expected = [
-            "[link](foo\\(and(bar))\n",
-            "[link](foo\\):)\n",
-            "[link](/url \"title \\\"\\\"\")\n",
-            "[link](foo&amp;quot;bar 'it\\'s (here)')\n",
-            "![image](<a\\<b> (p\\)q))\n",
-            "[link](foo\\\\)\n",
+            "[unbalanced open](foo\\(and(bar))\n",  # changed
+            "[unbalanced closing](foo\\):)\n",
+            "[trailing backslash](foo\\\\)\n",
+            "[entities](foo&amp;quot;bar)\n",
         ]
         self.assertEqual(output, "".join(expected))
 
     def test_link_dest_with_whitespace(self):
-        # a space in the destination can only come from an entity, and needs angle brackets
+        # a space in the destination can only come from an entity, and needs angle brackets,
+        # so that "bar" won't be interpreted as a link label
         output = self.roundtrip(["[link](foo&#32;bar)\n"])
         self.assertEqual(output, "[link](<foo bar>)\n")
+
+    def test_link_title_escapes(self):
+        input = [
+            "[title in quotes](#url \"title \\\"&quot;\")\n",
+            "[title in parentheses](#url (title \\(nested\\)))\n",
+            "[title in apostrophes](#url 'it\\'s (here)')\n",
+        ]
+        output = self.roundtrip(input)
+        expected = [
+            "[title in quotes](#url \"title \\\"\\\"\")\n",  # changed
+            "[title in parentheses](#url (title \\(nested\\)))\n",
+            "[title in apostrophes](#url 'it\\'s (here)')\n",
+        ]
+        self.assertEqual(output, "".join(expected))
+
+    def test_image_dest_and_title_escapes(self):
+        # escapes within images work basically the same as in links, so add just one basic test here
+        input = [
+            "![image](<a\\<b> (p\\)q))\n",
+        ]
+        output = self.roundtrip(input)
+        self.assertEqual(output, "".join(input))
 
     def test_multiline_fragment(self):
         input = [
