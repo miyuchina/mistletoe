@@ -257,7 +257,10 @@ def match_link_dest(string, offset):
         return None
     if string[offset] == '<':
         escaped = False
-        for i, c in enumerate(string[offset + 1:], start=offset + 1):
+        # Each scan reads the string in place: iterating over a slice would
+        # copy the rest of the string at every link.
+        for i in range(offset + 1, len(string)):
+            c = string[i]
             if c == '\\' and not escaped:
                 escaped = True
             elif c == '\n' or (c == '<' and not escaped):
@@ -270,7 +273,8 @@ def match_link_dest(string, offset):
     else:
         escaped = False
         count = 1
-        for i, c in enumerate(string[offset:], start=offset):
+        for i in range(offset, len(string)):
+            c = string[i]
             if c == '\\' and not escaped:
                 escaped = True
             elif c in whitespace:
@@ -304,7 +308,8 @@ def match_link_title(string, offset):
     else:
         return None
     escaped = False
-    for i, c in enumerate(string[offset + 1:], start=offset + 1):
+    for i in range(offset + 1, len(string)):
+        c = string[i]
         if c == '\\' and not escaped:
             escaped = True
         elif c == closing and not escaped:
@@ -318,7 +323,8 @@ def match_link_label(string, offset, root=None):
     start = -1
     end = -1
     escaped = False
-    for i, c in enumerate(string[offset:], start=offset):
+    for i in range(offset, len(string)):
+        c = string[i]
         if c == '\\' and not escaped:
             escaped = True
         elif c == '[' and not escaped:
@@ -436,8 +442,8 @@ def follows(string, index, char):
 
 
 def shift_whitespace(string, index):
-    for i, c in enumerate(string[index:], start=index):
-        if c not in whitespace:
+    for i in range(index, len(string)):
+        if string[i] not in whitespace:
             return i
     return len(string)
 
