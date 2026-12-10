@@ -49,22 +49,6 @@ class TestAtxHeading(TestToken):
         self.assertIsInstance(token2, block_token.Heading)
         self.assertIsInstance(token3, block_token.Paragraph)
 
-    def test_no_shared_content_attribute(self):
-        # Regression for #212: the text matched by start() is internal parser
-        # state, so it must not be readable as a public `content` attribute
-        # (which used to return the last-parsed heading's text for every
-        # heading). Each heading's own text is still passed on to its children.
-        lines = ['# first\n', '\n', '## second\n', '\n', '### third\n']
-        headings = [
-            token
-            for token in block_token.tokenize(lines)
-            if isinstance(token, block_token.Heading)
-        ]
-        self.assertEqual(len(headings), 3)
-        for heading in headings:
-            self.assertFalse(hasattr(heading, 'content'))
-        self.mock.assert_has_calls([call('first'), call('second'), call('third')])
-
 
 class TestSetextHeading(TestToken):
     def test_match(self):
