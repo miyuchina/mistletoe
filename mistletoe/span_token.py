@@ -284,7 +284,7 @@ class RawText(SpanToken):
 
 
 class TaskListMarker(RawText):
-    pattern = re.compile(r'^(\[[xX ]\])')
+    pattern = re.compile(r'^(\[[xX\s]\])')
 
     @classmethod
     def from_parent(cls, content):

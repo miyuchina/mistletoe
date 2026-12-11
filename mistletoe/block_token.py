@@ -332,7 +332,7 @@ class Paragraph(BlockToken):
 
     setext_pattern = re.compile(r' {0,3}(=|-)+ *$')
     parse_setext = True  # can be disabled by Quote
-    tasklist_pattern = re.compile(r'^(\[[xX ]\])\s+')
+    tasklist_pattern = re.compile(r'^(\[[xX\s]\])\s+')
 
     def __new__(cls, lines, _=None):
         if not isinstance(lines, list):
@@ -342,7 +342,7 @@ class Paragraph(BlockToken):
 
     def __init__(self, lines, inside_tasklist=False):
         content = ''.join([line.lstrip() for line in lines])
-        if self.tasklist_pattern.fullmatch(content) is None:  # Keeps new lines and other whitespace with tasklist markers
+        if self.tasklist_pattern.fullmatch(content) is None or not inside_tasklist:  # Keeps new lines and other whitespace with tasklist markers
             content = content.strip()
 
         super().__init__(content, span_token.tokenize_inner, inside_tasklist=inside_tasklist)
@@ -592,7 +592,7 @@ class ListItem(BlockToken):
 
     repr_attributes = BlockToken.repr_attributes + ("leader", "indentation", "prepend", "loose", "tasklist_marker")
     pattern = re.compile(r'( {0,3})([0-9]{1,9}[.)]|[+\-*])($|\s+)')
-    tasklist_pattern = re.compile(r'(\[[xX ]\])\s+')
+    tasklist_pattern = re.compile(r'(\[[xX\s]\])\s+')
     continuation_pattern = re.compile(r'([ \t]*)(\S.*\n|\n)')
 
     def __init__(self, parse_buffer, indentation, prepend, leader, tasklist_marker, line_number=None):

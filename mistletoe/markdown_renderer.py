@@ -350,9 +350,9 @@ class MarkdownRenderer(BaseRenderer):
         return self.prefix_lines(lines or [""], "> ")
 
     def render_paragraph(
-        self, token: block_token.Paragraph, max_line_length: Optional[float]
+        self, token: block_token.Paragraph, max_line_length: Optional[float], tasklist: Optional[str] = None
     ) -> Iterable[str]:
-        return self.span_to_lines(token.children, max_line_length=max_line_length)
+        return self.span_to_lines(token.children, max_line_length=max_line_length, tasklist=tasklist)
 
     def render_block_code(
         self, token: block_token.BlockCode, max_line_length: Optional[float]
@@ -388,9 +388,26 @@ class MarkdownRenderer(BaseRenderer):
         max_child_line_length = (
             max_line_length - prepend if max_line_length else None
         )
-        lines = self.blocks_to_lines(
-            token.children, max_line_length=max_child_line_length
-        )
+
+        if token.tasklist_marker and isinstance(
+            token.children[0], block_token.Paragraph
+        ):
+            tasklist_line = self.render_paragraph(
+                token.children[0],
+                max_line_length=max_line_length,
+                tasklist=token.tasklist_marker,
+            )
+            lines = chain(
+                tasklist_line,
+                self.blocks_to_lines(
+                    token.children[1:], max_line_length=max_child_line_length
+                ),
+            )
+        else:
+            lines = self.blocks_to_lines(
+                token.children, max_line_length=max_child_line_length
+            )
+
         return self.prefix_lines(
             list(lines) or [""],
             " " * indentation + token.leader + " " * (prepend - len(token.leader) - indentation),
@@ -460,13 +477,13 @@ class MarkdownRenderer(BaseRenderer):
             )
 
     def span_to_lines(
-        self, tokens: Iterable[span_token.SpanToken], max_line_length: Optional[float]
+        self, tokens: Iterable[span_token.SpanToken], max_line_length: Optional[float], tasklist: Optional[str] = None
     ) -> Iterator[str]:
         """
         Renders a sequence of span (inline) tokens into a sequence of lines.
         """
         fragments = self.make_fragments(tokens)
-        return self.fragments_to_lines(fragments, max_line_length=max_line_length)
+        return self.fragments_to_lines(fragments, max_line_length=max_line_length, tasklist=tasklist)
 
     def make_fragments(self, tokens: Iterable[span_token.SpanToken]
     ) -> Iterable[Fragment]:
@@ -487,10 +504,9 @@ class MarkdownRenderer(BaseRenderer):
             else:
                 yield from self.render_map[token.__class__.__name__](token)
 
-
     @classmethod
     def fragments_to_lines(
-        cls, fragments: Iterable[Fragment], max_line_length: Optional[float] = None
+        cls, fragments: Iterable[Fragment], max_line_length: Optional[float] = None, tasklist: Optional[str] = None
     ) -> Iterator[str]:
         """
         Renders a sequence of Fragments into lines.
@@ -511,7 +527,7 @@ class MarkdownRenderer(BaseRenderer):
                     current_line += fragment.text
         else:
             # render with word wrapping
-            for word in cls.make_words(fragments):
+            for word in cls.make_words(fragments, tasklist):
                 if word == "\n":
                     # hard line break
                     yield current_line
@@ -536,7 +552,7 @@ class MarkdownRenderer(BaseRenderer):
             yield current_line
 
     @classmethod
-    def make_words(cls, fragments: Iterable[Fragment]) -> Iterable[str]:
+    def make_words(cls, fragments: Iterable[Fragment], tasklist: Optional[str] = None) -> Iterable[str]:
         """
         Aggregates and splits a sequence of Fragments into words, i.e., strings
         which do not contain breakable spaces or line breaks. The exception is
@@ -544,6 +560,13 @@ class MarkdownRenderer(BaseRenderer):
         """
         word = ""
         for fragment in fragments:
+            if tasklist:
+                # Remove tasklist marker from fragment to prevent marker
+                # characters from appearing in later string.
+                # I feel that this is a weak solution.
+                fragment.text = fragment.text.replace(tasklist, "", 1)
+                word = tasklist
+                tasklist = None
             if getattr(fragment, "wordwrap", False):
                 first = True
                 for item in cls._whitespace.split(fragment.text):

@@ -102,6 +102,7 @@ def tokenize_block(iterable, token_types, start_line=1, depth=0, tasklist=None):
                 result = token_type.read(lines)
                 if result is not None:
                     parse_buffer.append((token_type, result, line_number, tasklist))
+                    tasklist = None  # Only the first result can ever contain a tasklist marker from GFM
                     break
         else:  # unmatched newlines
             next(lines)

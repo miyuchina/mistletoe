@@ -89,7 +89,7 @@ def make_tokens(tokens, start, end, string, fallback_token):
                 result.append(t)
         t = token.make()
         # Avoid adding TaskListMarker into results, it should eventually
-        # be parsed as a Paragraph (or whatever value for the fallback_token)
+        # be parsed as RawText (or whatever value for the fallback_token)
         if t is not None and not isinstance(t, span_token.TaskListMarker):
             result.append(t)
         if not isinstance(t, span_token.TaskListMarker):  # Avoid having prev_end be set to a TaskListMarker position
