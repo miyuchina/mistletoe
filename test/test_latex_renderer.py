@@ -74,10 +74,10 @@ class TestLaTeXRenderer(TestCase):
         self._test_token('Math', expected,
                          children=False, content='$ 1 + 2 = 3 $')
 
-    def test_raw_text(self):
-        expected = '\\$\\&\\#\\{\\}'
+    def test_raw_text_escapes_special_characters(self):
+        expected = '\\$\\&\\#\\{\\}\\_\\%\\^{}\\~{}'
         self._test_token('RawText', expected,
-                         children=False, content='$&#{}')
+                         children=False, content='$&#{}_%^~')
 
     def test_heading(self):
         expected = '\n\\section{inner}\n'

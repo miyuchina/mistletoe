@@ -82,6 +82,7 @@ class LaTeXRenderer(BaseRenderer):
                              .replace('{', '\\{').replace('}', '\\}')
                              .replace('&', '\\&').replace('_', '\\_')
                              .replace('%', '\\%').replace('^', '\\^{}')
+                             .replace('~', '\\~{}')
                ) if escape else token.content
 
     def render_heading(self, token):
