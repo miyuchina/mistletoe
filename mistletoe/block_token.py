@@ -157,7 +157,8 @@ class Document(BlockToken):
                 them to this function, e.g. by calling ``lines.replace('\\r', '')``.
         """
         if isinstance(lines, str):
-            lines = lines.splitlines(keepends=True)
+            # CommonMark recognizes only LF, CR and CRLF as line endings.
+            lines = re.findall(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$', lines)
         lines = [line if line.endswith('\n') else '{}\n'.format(line) for line in lines]
         self.footnotes: dict[str, tuple[str, str]] = {}
         self.line_number = 1
