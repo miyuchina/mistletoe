@@ -74,18 +74,10 @@ class TestLaTeXRenderer(TestCase):
         self._test_token('Math', expected,
                          children=False, content='$ 1 + 2 = 3 $')
 
-    def test_raw_text(self):
-        expected = '\\$\\&\\#\\{\\}'
+    def test_raw_text_escapes_special_characters(self):
+        expected = '\\$\\&\\#\\{\\}\\_\\%\\^{}\\~{}'
         self._test_token('RawText', expected,
-                         children=False, content='$&#{}')
-
-    def test_raw_text_escapes_all_special_characters(self):
-        # Every LaTeX special character handled by render_raw_text, including
-        # '^' and '~', which are active characters that must not pass through
-        # verbatim (see the caret fix in #234).
-        expected = '\\$\\#\\{\\}\\&\\_\\%\\^{}\\~{}'
-        self._test_token('RawText', expected,
-                         children=False, content='$#{}&_%^~')
+                         children=False, content='$&#{}_%^~')
 
     def test_heading(self):
         expected = '\n\\section{inner}\n'
