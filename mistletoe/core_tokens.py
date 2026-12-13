@@ -131,13 +131,17 @@ def find_link_image(string, offset, delimiters, matches, root=None, bracket_pref
 
 
 def process_emphasis(string, stack_bottom, delimiters, matches):
-    star_bottom = stack_bottom
-    underscore_bottom = stack_bottom
+    # openers_bottom from the spec, kept for each kind of closer: its
+    # character, whether it can also open, and its run length modulo 3.
+    # It is a position in the string, not a list index, so it stays right
+    # when delimiters are removed from the list.
+    openers_bottom = {}
     curr_pos = next_closer(stack_bottom, delimiters)
     while curr_pos is not None:
         closer = delimiters[curr_pos]
-        bottom = star_bottom if closer.type[0] == '*' else underscore_bottom
-        open_pos = matching_opener(curr_pos, delimiters, bottom)
+        kind = (closer.type[0], closer.open, closer.run_length % 3)
+        open_pos = matching_opener(curr_pos, delimiters, stack_bottom,
+                                   openers_bottom.get(kind, 0))
         if open_pos is not None:
             opener = delimiters[open_pos]
             n = 2 if closer.number >= 2 and opener.number >= 2 else 1
@@ -160,11 +164,8 @@ def process_emphasis(string, stack_bottom, delimiters, matches):
             if curr_pos < 0:
                 curr_pos = 0
         else:
-            bottom = curr_pos - 1 if curr_pos > 1 else None
-            if closer.type[0] == '*':
-                star_bottom = bottom
-            else:
-                underscore_bottom = bottom
+            # no opener before this closer matches its kind
+            openers_bottom[kind] = closer.start
             if not closer.open:
                 delimiters.remove(closer)
             else:
@@ -373,16 +374,16 @@ def next_closer(curr_pos, delimiters):
     return None
 
 
-def matching_opener(curr_pos, delimiters, bottom):
-    if curr_pos > 0:
-        curr_delimiter = delimiters[curr_pos]
-        index = curr_pos - 1
-        for delimiter in delimiters[curr_pos - 1:bottom:-1]:
-            if (hasattr(delimiter, 'open')
-                    and delimiter.open
-                    and delimiter.closed_by(curr_delimiter)):
-                return index
-            index -= 1
+def matching_opener(curr_pos, delimiters, bottom, openers_bottom=0):
+    curr_delimiter = delimiters[curr_pos]
+    for index in range(curr_pos - 1, -1 if bottom is None else bottom, -1):
+        delimiter = delimiters[index]
+        if delimiter.start < openers_bottom:
+            break
+        if (hasattr(delimiter, 'open')
+                and delimiter.open
+                and delimiter.closed_by(curr_delimiter)):
+            return index
     return None
 
 
@@ -453,6 +454,8 @@ class Delimiter:
     def __init__(self, start, end, string):
         self.type = string[start:end]
         self.number = end - start
+        # length of the whole delimiter run; remove() does not change it
+        self.run_length = end - start
         self.active = True
         self.start = start
         self.end = end
@@ -482,8 +485,8 @@ class Delimiter:
             # restrictions apply: the sum of the lengths of the delimiter runs
             # containing the opening and closing delimiters must not be a multiple of 3
             # unless both lengths are multiples of 3.
-            return ((self.number + other.number) % 3 != 0
-                    or (self.number % 3 == 0 and other.number % 3 == 0))
+            return ((self.run_length + other.run_length) % 3 != 0
+                    or (self.run_length % 3 == 0 and other.run_length % 3 == 0))
         return True
 
     def __repr__(self):
