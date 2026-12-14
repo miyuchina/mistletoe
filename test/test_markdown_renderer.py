@@ -691,6 +691,13 @@ class TestMarkdownFormatting(unittest.TestCase):
                 "     a continuation line\n"
             )
 
+    def test_max_length_on_unchecked_task_list_item(self):
+        with MarkdownRenderer(max_line_length=4) as renderer:
+            document = block_token.Document(["- [ ] text content\n"])
+            lines = renderer.render(document)
+
+            assert lines == "- [ ]\n  text\n  content\n"
+
     def test_wordwrap_paragraph_in_block_quote(self):
         with MarkdownRenderer() as renderer:
             # given some markdown with nested block quotes
