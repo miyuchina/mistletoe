@@ -78,12 +78,22 @@ class LaTeXRenderer(BaseRenderer):
         return self.render_inner(token)
 
     def render_raw_text(self, token, escape=True):
-        return (token.content.replace('$', '\\$').replace('#', '\\#')
-                             .replace('{', '\\{').replace('}', '\\}')
-                             .replace('&', '\\&').replace('_', '\\_')
-                             .replace('%', '\\%').replace('^', '\\^{}')
-                             .replace('~', '\\~{}')
-               ) if escape else token.content
+        if not escape:
+            return token.content
+        # One pass, so the braces in \textbackslash{} are not escaped again.
+        specials = {
+            '\\': '\\textbackslash{}',
+            '$': '\\$',
+            '#': '\\#',
+            '{': '\\{',
+            '}': '\\}',
+            '&': '\\&',
+            '_': '\\_',
+            '%': '\\%',
+            '^': '\\^{}',
+            '~': '\\~{}',
+        }
+        return ''.join(specials.get(c, c) for c in token.content)
 
     def render_heading(self, token):
         inner = self.render_inner(token)
