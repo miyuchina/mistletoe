@@ -89,6 +89,14 @@ class TestHtmlRenderer(TestRenderer):
         )
         self.assertEqual(markdown('\t\n'), '')
 
+    def test_indented_unicode_whitespace_is_block_code(self):
+        from mistletoe import markdown
+        for char in ['\u00a0', '\u3000', '\f']:
+            self.assertEqual(
+                markdown('    ' + char + '\n'),
+                '<pre><code>' + char + '\n</code></pre>\n',
+            )
+
     def test_block_code(self):
         from mistletoe.block_token import tokenize
         output = self.renderer.render(tokenize(['```sh\n', 'foo\n', '```\n'])[0])

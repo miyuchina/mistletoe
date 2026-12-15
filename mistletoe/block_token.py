@@ -399,7 +399,7 @@ class BlockCode(BlockToken):
 
     @staticmethod
     def start(line):
-        if line.strip() == '':
+        if line.strip(' \t\r\n') == '':
             return False
         return line.replace('\t', '    ', 1).startswith('    ')
 

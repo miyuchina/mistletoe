@@ -145,6 +145,14 @@ class TestBlockCode(TestToken):
             self.assertIsInstance(tokens[0], block_token.Paragraph)
             self.assertIsInstance(tokens[1], block_token.Paragraph)
 
+    def test_unicode_whitespace_is_not_blank(self):
+        for char in ['\u00a0', '\u3000', '\f']:
+            line = '    ' + char + '\n'
+            self.assertTrue(block_token.BlockCode.start(line))
+            tokens = list(block_token.tokenize([line]))
+            self.assertEqual(len(tokens), 1)
+            self.assertIsInstance(tokens[0], block_token.BlockCode)
+
 
 class TestParagraph(TestToken):
     def setUp(self):
