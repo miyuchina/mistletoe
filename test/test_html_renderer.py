@@ -77,6 +77,18 @@ class TestHtmlRenderer(TestRenderer):
     def test_paragraph(self):
         self._test_token('Paragraph', '<p>inner</p>')
 
+    def test_blank_indented_line_is_not_block_code(self):
+        from mistletoe import markdown
+        self.assertEqual(
+            markdown('a\n\n\t\nb\n'),
+            '<p>a</p>\n<p>b</p>\n',
+        )
+        self.assertEqual(
+            markdown('a\n\n    \nb\n'),
+            '<p>a</p>\n<p>b</p>\n',
+        )
+        self.assertEqual(markdown('\t\n'), '')
+
     def test_block_code(self):
         from mistletoe.block_token import tokenize
         output = self.renderer.render(tokenize(['```sh\n', 'foo\n', '```\n'])[0])

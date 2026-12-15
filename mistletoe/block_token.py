@@ -399,6 +399,8 @@ class BlockCode(BlockToken):
 
     @staticmethod
     def start(line):
+        if line.strip() == '':
+            return False
         return line.replace('\t', '    ', 1).startswith('    ')
 
     @classmethod

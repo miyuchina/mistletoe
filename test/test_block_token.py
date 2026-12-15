@@ -134,6 +134,17 @@ class TestBlockCode(TestToken):
         arg = 'chunk1\n\nchunk2\n\n\n\nchunk3\n'
         self._test_match(block_token.BlockCode, lines, arg, language='')
 
+    def test_blank_line_of_spaces_or_tabs_is_not_indented_code(self):
+        for line in ['\t\n', '    \n']:
+            self.assertFalse(block_token.BlockCode.start(line))
+
+    def test_blank_indented_line_between_paragraphs(self):
+        for line in ['\t\n', '    \n']:
+            tokens = list(block_token.tokenize(['a\n', '\n', line, 'b\n']))
+            self.assertEqual(len(tokens), 2)
+            self.assertIsInstance(tokens[0], block_token.Paragraph)
+            self.assertIsInstance(tokens[1], block_token.Paragraph)
+
 
 class TestParagraph(TestToken):
     def setUp(self):
