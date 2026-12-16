@@ -276,13 +276,13 @@ def match_link_dest(string, offset):
                 escaped = True
             elif c in whitespace:
                 return offset, i, string[offset:i]
+            elif is_control_char(c):
+                return None
             elif not escaped:
                 if c == '(':
                     count += 1
                 elif c == ')':
                     count -= 1
-            elif is_control_char(c):
-                return None
             elif escaped:
                 escaped = False
             if count == 0:

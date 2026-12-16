@@ -2,10 +2,51 @@ from unittest import TestCase
 from time import perf_counter
 from mistletoe import markdown
 from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
-        is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
+        is_control_char, deactivate_delimiters, preceded_by, succeeded_by,
+        match_link_dest)
 
 
 class TestCoreTokens(TestCase):
+    def test_link_dest_rejects_ascii_controls(self):
+        controls = [chr(i) for i in range(32) if chr(i) not in '\t\n\v\f\r']
+        controls.append('\x7f')
+        for control in controls:
+            for escape in ('', '\\'):
+                with self.subTest(control=repr(control), escape=escape):
+                    source = '(b' + escape + control + 'c)'
+                    self.assertIsNone(match_link_dest(source, 0))
+
+    def test_control_link_destinations_render_as_text(self):
+        for marker in ('', '!'):
+            for escape in ('', '\\'):
+                with self.subTest(marker=marker, escape=escape):
+                    source = marker + '[a](b' + escape + '\x01c)'
+                    self.assertEqual(markdown(source), '<p>' + source + '</p>\n')
+
+    def test_link_destination_boundaries(self):
+        for destination in ('b\x80c', 'b\x85c', 'b\x9fc', 'b\xa0c',
+                            r'b\(c\)d', r'b\\c'):
+            with self.subTest(destination=destination):
+                self.assertEqual(
+                    match_link_dest('(' + destination + ')', 0),
+                    (1, len(destination) + 1, destination),
+                )
+        for separator in (' ', '\t', '\n'):
+            with self.subTest(separator=repr(separator)):
+                self.assertEqual(
+                    markdown('[a](b' + separator + '"title")'),
+                    '<p><a href="b" title="title">a</a></p>\n',
+                )
+
+    def test_angle_link_destinations_still_allow_controls(self):
+        for control in ('\x00', '\x01', '\x1f', '\x7f'):
+            with self.subTest(control=repr(control)):
+                destination = 'b' + control + 'c'
+                self.assertEqual(
+                    match_link_dest('(<' + destination + '>)', 0),
+                    (1, len(destination) + 3, destination),
+                )
+
     def test_balanced_brackets_complete_promptly(self):
         source = '[' * 31000 + ']' * 31000
         for reference in ('', '\n\n[ref]: /url\n'):
