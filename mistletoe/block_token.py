@@ -1007,13 +1007,13 @@ class Footnote(BlockToken):
                     escaped = True
                 elif c in whitespace:
                     break
+                elif is_control_char(c):
+                    return None
                 elif not escaped:
                     if c == '(':
                         count += 1
                     elif c == ')':
                         count -= 1
-                elif is_control_char(c):
-                    return None
                 elif escaped:
                     escaped = False
             if count != 0:

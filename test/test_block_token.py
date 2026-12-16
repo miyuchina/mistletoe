@@ -542,6 +542,61 @@ class TestTableCell(TestToken):
 
 
 class TestFootnote(unittest.TestCase):
+    def test_reference_dest_rejects_ascii_controls(self):
+        controls = [chr(i) for i in range(32) if chr(i) not in '\t\n\v\f\r']
+        controls.append('\x7f')
+        for control in controls:
+            for escape in ('', '\\'):
+                with self.subTest(control=repr(control), escape=escape):
+                    source = 'b' + escape + control + 'c\n'
+                    self.assertIsNone(
+                        block_token.Footnote.match_link_dest(source, 0),
+                    )
+
+    def test_control_reference_destinations_render_as_text(self):
+        for control in ('\x01', '\x7f'):
+            for escape in ('', '\\'):
+                for title in ('', ' "title"'):
+                    for marker in ('', '!'):
+                        for reference in ('[a]', '[a][]', '[a][a]'):
+                            with self.subTest(control=repr(control),
+                                              escape=escape, title=title,
+                                              marker=marker, reference=reference):
+                                definition = '[a]: b' + escape + control + 'c'
+                                source = (definition + title + '\n\n'
+                                          + marker + reference)
+                                expected = ('<p>' + definition
+                                            + title
+                                            + '</p>\n<p>' + marker + reference
+                                            + '</p>\n')
+                                self.assertEqual(markdown(source), expected)
+
+    def test_reference_destination_boundaries(self):
+        for destination in ('b\x80c', 'b\x85c', 'b\x9fc', 'b\xa0c',
+                            r'b\(c\)d', r'b\\c', 'b(c)d'):
+            with self.subTest(destination=destination):
+                self.assertEqual(
+                    block_token.Footnote.match_link_dest(
+                        destination + '\n', 0),
+                    (0, len(destination), destination),
+                )
+        for separator in (' ', '\t', '\n'):
+            with self.subTest(separator=repr(separator)):
+                self.assertEqual(
+                    markdown('[a]: b' + separator + '"title"\n\n[a]'),
+                    '<p><a href="b" title="title">a</a></p>\n',
+                )
+
+    def test_angle_reference_destinations_still_allow_controls(self):
+        for control in ('\x00', '\x01', '\x1f', '\x7f'):
+            with self.subTest(control=repr(control)):
+                destination = 'b' + control + 'c'
+                self.assertEqual(
+                    block_token.Footnote.match_link_dest(
+                        '<' + destination + '>\n', 0),
+                    (0, len(destination) + 2, destination),
+                )
+
     def test_parse_simple(self):
         lines = ['[key 1]: value1\n',
                  '[key 2]: value2\n']
