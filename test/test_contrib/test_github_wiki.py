@@ -1,4 +1,4 @@
-import time
+import re
 from unittest import TestCase, mock
 from mistletoe import span_token, Document, token
 from mistletoe.span_token import tokenize_inner
@@ -42,14 +42,19 @@ class TestGithubWiki(TestCase):
                 self.assertEqual(token.target, target)
                 self.assertEqual(self.renderer.render_inner(token), label)
 
-    def test_malformed_input_is_rejected_quickly(self):
+    def test_malformed_input_is_rejected_by_the_lookahead(self):
+        # A regex match's work cannot be counted, so this checks what makes
+        # the rejection quick (5ce15a9): the pattern opens with a lookahead
+        # that needs a pipe and a closing `]]` on the line, and that alone
+        # rejects the input.
+        lookahead = r'\[\[(?=[^\n|]*\|[^\n]*\]\])'
+        self.assertTrue(GithubWiki.pattern.pattern.startswith(lookahead))
+        link = GithubWiki.pattern.match('[[ a | b ]]')
+        self.assertEqual(link.groups(), ('a', 'b'))
         for name, source in [
             ('missing_closing_marker', '[[' + ' ' * 200 + '|' + ' ' * 200 + ']'),
             ('missing_pipe', '[[' + ' ' * 6000 + ']]'),
         ]:
             with self.subTest(name=name):
-                start = time.perf_counter()
-                match = GithubWiki.pattern.match(source)
-                elapsed = time.perf_counter() - start
-                self.assertLess(elapsed, 1.0)
-                self.assertIsNone(match)
+                self.assertIsNone(re.match(lookahead, source))
+                self.assertIsNone(GithubWiki.pattern.match(source))
