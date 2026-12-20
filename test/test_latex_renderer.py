@@ -75,9 +75,15 @@ class TestLaTeXRenderer(TestCase):
                          children=False, content='$ 1 + 2 = 3 $')
 
     def test_raw_text_escapes_special_characters(self):
-        expected = '\\$\\&\\#\\{\\}\\_\\%\\^{}\\~{}'
-        self._test_token('RawText', expected,
-                         children=False, content='$&#{}_%^~')
+        for content, expected in [
+            ('$&#{}_%^~', '\\$\\&\\#\\{\\}\\_\\%\\^{}\\~{}'),
+            ('\\', '\\textbackslash{}'),
+            ('a\\b', 'a\\textbackslash{}b'),
+            ('\\$\\', '\\textbackslash{}\\$\\textbackslash{}'),
+        ]:
+            with self.subTest(content=content):
+                self._test_token('RawText', expected,
+                                 children=False, content=content)
 
     def test_heading(self):
         expected = '\n\\section{inner}\n'
