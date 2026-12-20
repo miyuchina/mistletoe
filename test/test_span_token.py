@@ -7,7 +7,8 @@ from mistletoe import span_token
 class TestBranchToken(unittest.TestCase):
     def setUp(self):
         self.addCleanup(lambda: span_token._token_types.__setitem__(-1, span_token.RawText))
-        patcher = patch('mistletoe.span_token.RawText')
+        self.raw_text_cls = span_token.RawText
+        patcher = patch('mistletoe.span_token.RawText', wraps=self.raw_text_cls)
         self.mock = patcher.start()
         span_token._token_types[-1] = self.mock
         self.addCleanup(patcher.stop)
@@ -23,6 +24,10 @@ class TestBranchToken(unittest.TestCase):
             self.assertEqual(getattr(token, attr), value)
         if children:
             self.mock.assert_any_call(arg)
+        else:
+            self.assertFalse(getattr(token, 'children', None))
+            if isinstance(token, self.raw_text_cls):
+                self.assertEqual(token.content, arg)
 
 
 class TestStrong(TestBranchToken):
