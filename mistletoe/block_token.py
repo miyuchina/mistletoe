@@ -965,8 +965,6 @@ class Footnote(BlockToken):
         """
         start = -1
         escaped = False
-        # Each scan reads the string in place: iterating over a slice would
-        # copy the rest of the definitions at every definition.
         for i in range(offset, len(string)):
             c = string[i]
             if escaped:

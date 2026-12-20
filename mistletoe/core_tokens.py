@@ -258,8 +258,6 @@ def match_link_dest(string, offset):
         return None
     if string[offset] == '<':
         escaped = False
-        # Each scan reads the string in place: iterating over a slice would
-        # copy the rest of the string at every link.
         for i in range(offset + 1, len(string)):
             c = string[i]
             if c == '\\' and not escaped:

@@ -123,6 +123,11 @@ Apart from that, stay consistent with the coding style around you. But don't
 get boggled down by this: if you have a genius idea, I'd love to clean up
 for you; write down your genius idea first.
 
+### Performance tips
+
+When scanning a string repeatedly, read it in place with indices instead of
+iterating over slices. Slicing copies the remaining text for every scan.
+
 ## Get in touch
 
 I tweet [@mi_before_yu][twitter]. Also yell at me over [email][email].
