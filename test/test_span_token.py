@@ -1,6 +1,5 @@
 import unittest
 from unittest.mock import patch
-from mistletoe import markdown
 from mistletoe import span_token
 
 
@@ -154,14 +153,12 @@ class TestLink(TestBranchToken):
         self._test_parse(span_token.Link, '[link](</my uri> \'a title\')',
             'link', target='/my uri', title='a title')
 
-
-class TestLinkDestinationControlCharacters(unittest.TestCase):
-    def test_no_control_character_escaped_or_not(self):
+    def test_destination_rejects_control_characters(self):
         # CommonMark 6.3: a link destination does not include ASCII control
         # characters, so each of these stays text.
         for source in ('[a](b\x01c)', '[a](b\\\x01c)', '[a](b\x7fc)'):
             with self.subTest(source=source):
-                self.assertEqual(markdown(source), '<p>{}</p>\n'.format(source))
+                self._test_parse(self.raw_text_cls, source, source, children=False)
 
 
 class TestAutoLink(TestBranchToken):
