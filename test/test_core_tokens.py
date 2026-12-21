@@ -53,6 +53,15 @@ class TestCoreTokens(TestCase):
             '<p>snake_case <em>foo**bar</em></p>\n',
         )
 
+    def test_openers_bottom_per_can_open_of_closer(self):
+        # The first single * can also open, so it cannot close ** (2 + 1 is
+        # a multiple of 3). The last * cannot open, so it still can.
+        # cmark had this wrong too, see commonmark/cmark#383.
+        self.assertEqual(
+            markdown('**_*_*'),
+            '<p>*<em><em>*</em></em></p>\n',
+        )
+
     def test_openers_bottom_after_delimiters_are_removed(self):
         # The first __ finds no opener. After **foo__** is matched and its
         # delimiters are removed, the last __ must still find the one before it.
