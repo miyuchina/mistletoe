@@ -301,7 +301,7 @@ _attrs = r'(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"\'=<>`]+|\'[^\']*?\
 
 _open_tag    = r'(?<!\\)<' + _tag + _attrs + r'\s*/?>'  # noqa: E221
 _closing_tag = r'(?<!\\)</' + _tag + r'\s*>'
-_comment     = r'(?<!\\)<!--(?!>|->)(?:(?!--).)+?(?<!-)-->'  # noqa: E221
+_comment     = r'(?<!\\)<!--(?:-?>|.*?-->)'  # noqa: E221
 _instruction = r'(?<!\\)<\?.+?\?>'
 _declaration = r'(?<!\\)<![A-Z].+?>'
 _cdata       = r'(?<!\\)<!\[CDATA.+?\]\]>'  # noqa: E221
@@ -315,11 +315,53 @@ class HtmlSpan(SpanToken):
     Attributes:
         content (str): the raw HTML content.
     """
-    pattern = re.compile('|'.join([_open_tag, _closing_tag, _comment,
-                                   _instruction, _declaration, _cdata]),
-                                   re.DOTALL)
+    _tag_pattern = re.compile('|'.join([_open_tag, _closing_tag,
+                                        _instruction, _declaration, _cdata]),
+                                        re.DOTALL)
+    _comment_pattern = re.compile(_comment, re.DOTALL)
     parse_inner = False
     parse_group = 0
+
+    @classmethod
+    def find(cls, string):
+        # Even <!--> and <!---> end in -->. Stop at the last --> so each
+        # unclosed opener doesn't trigger another scan to the end.
+        comment_end = string.rfind('-->') + 3
+        start = 0
+        length = len(string)
+        pending_comment = None
+        while start <= length:
+            # Reuse the match while we emit tags that precede the comment.
+            if pending_comment is None or pending_comment.start() < start:
+                pending_comment = cls._comment_pattern.search(
+                    string, start, comment_end)
+            if pending_comment is None:
+                tag = cls._tag_pattern.search(string, start)
+            else:
+                # Only try tag starts before the comment. Let a tag run past
+                # the opener, as in <a title="<!-- x -->">. This also skips
+                # tag-like text inside the comment body.
+                tag = None
+                tag_limit = pending_comment.start()
+                lt = string.find('<', start, tag_limit)
+                while lt != -1:
+                    tag = cls._tag_pattern.match(string, lt)
+                    if tag is not None:
+                        break
+                    lt = string.find('<', lt + 1, tag_limit)
+            if tag is not None:
+                yield tag
+                start = tag.end()
+                if (pending_comment is not None
+                        and start > pending_comment.start()):
+                    pending_comment = None
+                continue
+            if pending_comment is not None:
+                yield pending_comment
+                start = pending_comment.end()
+                pending_comment = None
+                continue
+            return
 
 
 HTMLSpan = HtmlSpan
