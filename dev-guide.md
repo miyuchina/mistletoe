@@ -187,6 +187,7 @@ Lastly, the `SpanToken` constructors take a regex match object as its argument.
 We can simply store off the `target` attribute from `match_obj.group(2)`.
 
 ```python
+import re
 from mistletoe.span_token import SpanToken
 
 class GithubWiki(SpanToken):
@@ -195,7 +196,7 @@ class GithubWiki(SpanToken):
         self.target = match_obj.group(2)
 ```
 
-There you go: a new token in 5 lines of code.
+There you go: a new token in 6 lines of code.
 
 ### Side note about precedence
 
@@ -246,7 +247,7 @@ def render_github_wiki(self, token):
 Cleaning up, we have our new renderer class:
 
 ```python
-from mistletoe.html_renderer import HtmlRenderer, escape_url
+from mistletoe.html_renderer import HtmlRenderer
 
 class GithubWikiRenderer(HtmlRenderer):
     def __init__(self):
@@ -254,7 +255,7 @@ class GithubWikiRenderer(HtmlRenderer):
 
     def render_github_wiki(self, token):
         template = '<a href="{target}">{inner}</a>'
-        target = escape_url(token.target)
+        target = self.escape_url(token.target)
         inner = self.render_inner(token)
         return template.format(target=target, inner=inner)
 ```
@@ -268,7 +269,7 @@ same program.
 
 ```python
 from mistletoe import Document
-from contrib.github_wiki import GithubWikiRenderer
+from mistletoe.contrib.github_wiki import GithubWikiRenderer
 
 with open('foo.md', 'r') as fin:
     with GithubWikiRenderer() as renderer:
