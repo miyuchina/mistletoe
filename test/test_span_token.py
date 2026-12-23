@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from mistletoe import span_token
+from mistletoe import markdown, span_token
 
 
 class TestBranchToken(unittest.TestCase):
@@ -131,6 +131,21 @@ class TestStrikethrough(TestBranchToken):
         tokens = iter(span_token.tokenize_inner('~~one~~ ~~two~~'))
         self._test_token(next(tokens), 'one')
         self._test_token(next(tokens), 'two')
+
+
+class TestStrikethroughRuns(unittest.TestCase):
+    def test_long_runs_are_literal(self):
+        self.assertEqual(markdown('This will ~~~not~~~ strike.'),
+                         '<p>This will ~~~not~~~ strike.</p>\n')
+
+    def test_nearest_opener(self):
+        self.assertEqual(markdown('~~a ~~b~~'), '<p>~~a <del>b</del></p>\n')
+
+    def test_whitespace_inside_delimiters(self):
+        self.assertEqual(markdown('~~ a~~ and ~~b ~~'), '<p>~~ a~~ and ~~b ~~</p>\n')
+
+    def test_nested_pairs(self):
+        self.assertEqual(markdown('~~a ~~b~~ c~~'), '<p><del>a <del>b</del> c</del></p>\n')
 
 
 class TestLink(TestBranchToken):
