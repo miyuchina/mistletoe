@@ -35,17 +35,15 @@ class TocRenderer(HtmlRenderer):
         """
         Returns table of contents as a block_token.List instance.
         """
-        def get_indent(level):
-            if self.omit_title:
-                level -= 1
-            return ' ' * 4 * (level - 1)
-
-        def build_list_item(heading):
-            level, content = heading
-            template = '{indent}- {content}\n'
-            return template.format(indent=get_indent(level), content=content)
-
-        lines = [build_list_item(heading) for heading in self._headings]
+        # Indent by included ancestors, since a document can skip heading levels.
+        levels = []
+        lines = []
+        for level, content in self._headings:
+            while levels and levels[-1] >= level:
+                levels.pop()
+            indent = ' ' * 4 * len(levels)
+            lines.append(f'{indent}- {content}\n')
+            levels.append(level)
         items = block_token.tokenize(lines)
         return items[0]
 
