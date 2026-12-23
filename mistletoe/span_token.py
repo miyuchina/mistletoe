@@ -247,7 +247,8 @@ class EscapeSequence(SpanToken):
     pattern = re.compile(r"\\([!\"#$%&'()*+,-./:;<=>?@\[\\\]^_`{|}~])")
     parse_inner = False
     precedence = 2
-    # a character reference needs its ';', according to the CommonMark spec.
+    # a character reference needs its ';', according to the CommonMark spec:
+    # https://spec.commonmark.org/0.31.2/#entity-and-numeric-character-references
     _charref_pattern = re.compile(
         r'&(#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[0-9A-Za-z]{1,32};)')
 
