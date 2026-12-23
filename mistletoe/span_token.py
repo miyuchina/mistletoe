@@ -158,8 +158,21 @@ class Strikethrough(SpanToken):
     """
     children: Iterable[SpanToken]
 
-    # The positive lookahead quickly rejects positions that cannot start a match.
-    pattern = re.compile(r"(?=[\\~])(?<!\\)(?:\\\\)*~~(.+?)~~", re.DOTALL)
+    # Consume escapes before looking for complete tilde runs.
+    pattern = re.compile(r"\\.|~+", re.DOTALL)
+
+    @classmethod
+    def find(cls, string):
+        openers = []
+        for run in cls.pattern.finditer(string):
+            if run.group() != '~~':
+                continue
+            start, end = run.span()
+            if openers and core_tokens.is_right_delimiter(start, end, string):
+                opener = openers.pop()
+                yield core_tokens.MatchObj(opener, end, (opener + 2, start, string[opener + 2:start]))
+            elif core_tokens.is_left_delimiter(start, end, string):
+                openers.append(start)
 
 
 class Image(SpanToken):
