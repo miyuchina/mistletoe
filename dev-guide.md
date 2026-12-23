@@ -343,9 +343,10 @@ class Admonition(BlockToken):
 any other block. A leaf block whose content is inline text, like `Heading`,
 would pass a string and `span_token.tokenize_inner` instead.
 
-Block tokens are tried in order, and the first one whose `start` returns
-`True` wins. A renderer adds its custom tokens to the front of the list,
-so they take priority over the built-in ones.
+Block tokens are tried in the order of the `block_token._token_types` list,
+and the first one whose `start` returns `True` wins. A renderer adds its
+custom tokens to the front of that list (see `block_token.add_token`), so
+they take priority over the built-in ones.
 
 By default, a new block token cannot interrupt a paragraph: in the example
 above, `:::warning` on the line right after a paragraph is read as part of
