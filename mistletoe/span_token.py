@@ -4,6 +4,7 @@ Built-in span-level token classes.
 
 import html
 import re
+from html.entities import html5
 from typing import Iterable, Optional, Sequence, Union
 import mistletoe.span_tokenizer as tokenizer
 from mistletoe import core_tokens, token
@@ -246,13 +247,26 @@ class EscapeSequence(SpanToken):
     pattern = re.compile(r"\\([!\"#$%&'()*+,-./:;<=>?@\[\\\]^_`{|}~])")
     parse_inner = False
     precedence = 2
+    # a character reference needs its ';', according to the CommonMark spec.
+    _charref_pattern = re.compile(
+        r'&(#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[0-9A-Za-z]{1,32};)')
 
     def __init__(self, match):
         self.children = (RawText(match.group(self.parse_group)),)
 
     @classmethod
     def strip(cls, string):
-        return html.unescape(cls.pattern.sub(r'\1', string))
+        """Resolves backslash escapes and character references in one pass."""
+        def replace(match):
+            escaped, reference = match.groups()
+            if escaped:
+                return escaped
+            if reference.startswith('#'):
+                return html.unescape(match.group())
+            return html5.get(reference, match.group())
+
+        pattern = cls.pattern.pattern + '|' + cls._charref_pattern.pattern
+        return re.sub(pattern, replace, string)
 
 
 class LineBreak(SpanToken):
