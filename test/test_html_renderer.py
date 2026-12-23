@@ -186,3 +186,13 @@ class TestHtmlRendererFootnotes(TestCase):
         token = Document(['[name][foo]\n', '\n', '[foo]: target\n'])
         expected = '<p><a href="target">name</a></p>\n'
         self.assertEqual(self.renderer.render(token), expected)
+
+    def test_footnote_link_keeps_reference_without_semicolon(self):
+        token = Document(['[a]\n', '\n', '[a]: /s?a=1&region=eu;&copy=3\n'])
+        expected = '<p><a href="/s?a=1&amp;region=eu;&amp;copy=3">a</a></p>\n'
+        self.assertEqual(self.renderer.render(token), expected)
+
+    def test_link_title_keeps_escaped_reference(self):
+        token = Document([r'[a](b "\&copy; &copy;")'])
+        expected = '<p><a href="b" title="&amp;copy; ©">a</a></p>\n'
+        self.assertEqual(self.renderer.render(token), expected)
