@@ -263,7 +263,7 @@ class Quote(BlockToken):
     @classmethod
     def read(cls, lines):
         # first line
-        line = cls.convert_leading_tabs(next(lines).lstrip()).split('>', 1)[1]
+        line = cls.convert_leading_tabs(next(lines)).split('>', 1)[1]
         if len(line) > 0 and line[0] == ' ':
             line = line[1:]
         line_buffer = [line]
@@ -280,7 +280,7 @@ class Quote(BlockToken):
         while (next_line is not None
                 and next_line.strip() != ''
                 and not any(token_type.check_interrupts_paragraph(lines) for token_type in breaking_tokens)):
-            stripped = cls.convert_leading_tabs(next_line.lstrip())
+            stripped = cls.convert_leading_tabs(next_line)
             prepend = 0
             if stripped[0] == '>':
                 # has leader, not lazy continuation
@@ -309,18 +309,28 @@ class Quote(BlockToken):
 
     @staticmethod
     def convert_leading_tabs(string):
-        string = string.replace('>\t', '   ', 1)
-        count = 0
-        for i, c in enumerate(string):
-            if c == '\t':
-                count += 4
-            elif c == ' ':
-                count += 1
+        """
+        Strip the indentation before a leading '>' and turn the tabs among the
+        '>' markers and spaces that follow it into spaces, using tab stops
+        counted from the start of the line. A line without a leading '>' is
+        only stripped.
+        """
+        stripped = string.lstrip()
+        if not stripped.startswith('>'):
+            return stripped
+        column = len(string) - len(stripped)
+        prefix = ''
+        i = 0
+        while i < len(stripped) and stripped[i] in ' \t>':
+            if stripped[i] == '\t':
+                width = 4 - column % 4
+                prefix += ' ' * width
             else:
-                break
-        if i == 0:
-            return string
-        return '>' + ' ' * count + string[i:]
+                width = 1
+                prefix += stripped[i]
+            column += width
+            i += 1
+        return prefix + stripped[i:]
 
 
 class Paragraph(BlockToken):
