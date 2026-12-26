@@ -143,7 +143,8 @@ class MarkdownRenderer(BaseRenderer):
     Includes `HtmlBlock` and `HtmlSpan` tokens in the parsing.
     """
 
-    _whitespace = re.compile(r"\s+")
+    # ASCII only: no-break and other Unicode spaces are part of the text.
+    _whitespace = re.compile(r"\s+", re.ASCII)
 
     def __init__(
         self,
