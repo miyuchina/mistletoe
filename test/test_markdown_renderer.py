@@ -557,6 +557,31 @@ class TestMarkdownFormatting(unittest.TestCase):
                 "break ``\n"
             )
 
+    def test_wordwrap_keeps_unicode_spaces(self):
+        with MarkdownRenderer() as renderer:
+            # given a paragraph with no-break (U+00A0, U+202F) and ideographic (U+3000) spaces
+            paragraph = block_token.Paragraph(
+                ["about\t10\u00a0km  *or\u202f6* `mi\u00a0x`\n", "a\u3000b\n"]
+            )
+
+            # when reflowing with the shortest possible lines
+            renderer.max_line_length = 1
+            lines = renderer.render(paragraph)
+
+            # then lines are broken only at the other spaces
+            assert lines == (
+                "about\n10\u00a0km\n*or\u202f6*\n`mi\u00a0x`\na\u3000b\n"
+            )
+
+            # and when joining lines without a limit
+            renderer.max_line_length = float("inf")
+            lines = renderer.render(paragraph)
+
+            # then the characters are kept too
+            assert lines == (
+                "about 10\u00a0km *or\u202f6* `mi\u00a0x` a\u3000b\n"
+            )
+
     def test_wordwrap_paragraph_with_hard_line_breaks(self):
         with MarkdownRenderer() as renderer:
             # given a paragraph with hard line breaks
