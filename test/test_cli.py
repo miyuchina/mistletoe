@@ -6,9 +6,23 @@ from mistletoe import cli
 class TestCli(TestCase):
     @patch('mistletoe.cli.parse', return_value=Mock(filenames=[], renderer=sentinel.Renderer))
     @patch('mistletoe.cli.interactive')
-    def test_main_to_interactive(self, mock_interactive, mock_parse):
+    @patch('sys.stdin.isatty', return_value=True)
+    def test_main_to_interactive(self, mock_isatty, mock_interactive, mock_parse):
         cli.main(None)
         mock_interactive.assert_called_with(sentinel.Renderer)
+
+    @patch('mistletoe.cli.parse', return_value=Mock(filenames=[], renderer=sentinel.Renderer))
+    @patch('mistletoe.markdown', return_value='rendered text')
+    @patch('sys.stdout.buffer.write')
+    @patch('sys.stdin.read', return_value='# hi\n')
+    @patch('sys.stdin.isatty', return_value=False)
+    def test_main_piped_stdin(self, mock_isatty, mock_read, mock_write,
+                              mock_markdown, mock_parse):
+        # Piped stdin must be converted directly, not fed to the
+        # interactive loop, which would spin on repeated EOFError.
+        cli.main(None)
+        mock_markdown.assert_called_with('# hi\n', sentinel.Renderer)
+        mock_write.assert_called_with('rendered text'.encode())
 
     @patch('mistletoe.cli.parse', return_value=Mock(filenames=['foo.md'], renderer=sentinel.Renderer))
     @patch('mistletoe.cli.convert')
