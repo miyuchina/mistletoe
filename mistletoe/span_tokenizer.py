@@ -44,7 +44,10 @@ def eval_tokens(x, y, token_buffer):
         token_buffer.append(x)
         return y
     if r == 1:
-        return x if x.cls.precedence >= y.cls.precedence else y
+        if x.cls.precedence >= y.cls.precedence:
+            return x
+        token_buffer.extend(kept_children(x, y))
+        return y
     if r == 2:
         x.append_child(y)
         return x
@@ -57,9 +60,17 @@ def eval_new_child(parent, child):
     if r == 0:
         parent.children.append(child)
     elif r == 1 and last_child.cls.precedence < child.cls.precedence:
-        parent.children[-1] = child
+        parent.children[-1:] = [*kept_children(last_child, child), child]
     elif r == 2:
         last_child.append_child(child)
+
+
+def kept_children(loser, winner):
+    """
+    The tokens found inside a token that loses an overlap, which stay when it
+    goes: those that end before the winner starts.
+    """
+    return [child for child in loser.children if child.end <= winner.start]
 
 
 def relation(x, y):
