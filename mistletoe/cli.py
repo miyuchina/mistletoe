@@ -51,6 +51,13 @@ def interactive(renderer):
             prompt, more = ('... ', True) if more else ('>>> ', True)
             contents.append(input(prompt) + '\n')
         except EOFError:
+            if not contents:
+                # EOF at an empty prompt: exit instead of spinning.
+                # This also covers stdin redirected from /dev/null on
+                # Windows, where isatty() reports True for NUL but
+                # every read is already at EOF.
+                print('\nExiting.')
+                break
             print('\n' + mistletoe.markdown(contents, renderer), end='')
             more = False
             contents = []

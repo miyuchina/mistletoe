@@ -96,6 +96,18 @@ class TestCli(TestCase):
         calls = [call('\nrendered text', end=''), call('\nExiting.')]
         mock_print.assert_has_calls(calls)
 
+    @patch('mistletoe.cli._import_readline')
+    @patch('mistletoe.cli._print_heading')
+    @patch('builtins.print')
+    def test_interactive_eof_at_empty_prompt_exits(self, mock_print,
+            mock_print_heading, mock_import_readline):
+        # EOF with nothing typed (e.g. stdin from /dev/null, which
+        # reports isatty() as True on Windows) must exit, not spin
+        # printing prompts forever.
+        with patch('builtins.input', side_effect=EOFError):
+            cli.interactive(sentinel.RendererCls)
+        mock_print.assert_called_once_with('\nExiting.')
+
     @patch('importlib.import_module', return_value=Mock(Renderer=sentinel.RendererCls))
     def test_import_success(self, mock_import_module):
         self.assertEqual(sentinel.RendererCls, cli._import('foo.Renderer'))
