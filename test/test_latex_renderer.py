@@ -143,6 +143,12 @@ class TestHtmlEntity(TestCase):
         self.assertIn('\\href{foo}{hello}', markdown('[hello](f&#111;&#111;)', LaTeXRenderer))
 
 
+class TestLaTeXPackages(TestCase):
+    def test_package_options(self):
+        output = markdown('~~gone~~', LaTeXRenderer)
+        self.assertIn('\\usepackage[normalem]{ulem}\n', output)
+
+
 class TestLaTeXFootnotes(TestCase):
     def setUp(self):
         self.renderer = LaTeXRenderer()

@@ -167,7 +167,8 @@ class LaTeXRenderer(BaseRenderer):
 
     def render_packages(self):
         pattern = '\\usepackage{options}{{{package}}}\n'
-        return ''.join(pattern.format(options=options or '', package=package)
+        return ''.join(pattern.format(options='[{}]'.format(','.join(options)) if options else '',
+                                      package=package)
                          for package, options in self.packages.items())
 
     def render_document(self, token):
