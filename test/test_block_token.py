@@ -77,6 +77,33 @@ class TestQuote(unittest.TestCase):
             token = next(iter(block_token.tokenize(['> line 1\n', 'line 2\n'])))
             self.assertIsInstance(token, block_token.Quote)
 
+    def test_tab_after_marker_and_space(self):
+        # The tab after "> " only reaches column 4, so "foo" is indented by
+        # two columns inside the quote: a paragraph, not indented code.
+        for line in ['> \tfoo\n', '>  \tfoo\n', ' > \tfoo\n']:
+            with self.subTest(line=line):
+                token = next(iter(block_token.tokenize([line])))
+                self.assertIsInstance(token, block_token.Quote)
+                self.assertIsInstance(token.children[0], block_token.Paragraph)
+
+    def test_tabs_after_marker_and_space_keep_column(self):
+        # The two tabs reach column 8; after "> " the code is indented by six
+        # columns, so two spaces are left in the code.
+        token = next(iter(block_token.tokenize(['> \t\tfoo\n'])))
+        code = token.children[0]
+        self.assertIsInstance(code, block_token.BlockCode)
+        self.assertEqual(code.children[0].content, '  foo\n')
+
+    def test_tab_in_nested_quote_keeps_column(self):
+        # The inner "> " ends at column 4 and the tab reaches column 8, so
+        # "foo" is indented code in the inner quote.
+        outer = next(iter(block_token.tokenize(['> > \tfoo\n'])))
+        inner = outer.children[0]
+        self.assertIsInstance(inner, block_token.Quote)
+        code = inner.children[0]
+        self.assertIsInstance(code, block_token.BlockCode)
+        self.assertEqual(code.children[0].content, 'foo\n')
+
 
 class TestCodeFence(TestToken):
     def test_match_fenced_code(self):
