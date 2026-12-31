@@ -209,6 +209,11 @@ class TestMarkdownRenderer(unittest.TestCase):
         output = self.roundtrip(input)
         self.assertEqual(output, "".join(input))
 
+    def test_blank_line_after_empty_list_item(self):
+        self.assertEqual(self.roundtrip("* a\n*\n\n* c\n"), "* a\n* \n\n* c\n")
+        self.assertEqual(self.roundtrip("* a\n*\n* c\n"), "* a\n* \n* c\n")
+        self.assertEqual(self.roundtrip("* a\n\n*\n"), "* a\n\n* \n")
+
     def test_list_item_margin_indentation_preserved(self):
         # 0 to 4 spaces of indentation from the margin
         input = [

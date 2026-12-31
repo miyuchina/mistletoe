@@ -392,7 +392,8 @@ class MarkdownRenderer(BaseRenderer):
             token.children, max_line_length=max_child_line_length
         )
         return self.prefix_lines(
-            list(lines) or [""],
+            # Empty items record a following blank line only in the loose flag.
+            list(lines) or (["", ""] if token.loose else [""]),
             " " * indentation + token.leader + " " * (prepend - len(token.leader) - indentation),
             " " * prepend,
         )
