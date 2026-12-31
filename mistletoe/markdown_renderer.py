@@ -57,6 +57,13 @@ def _escape_link_title(title: str, delimiter: str) -> str:
     return _escape_link_part(title, (i for i, c in enumerate(title) if c in chars))
 
 
+def _indent_code_lines(content: str, indentation: str) -> Iterable[str]:
+    """Preserve literal whitespace in code without indenting empty lines."""
+    if content:
+        for line in content[:-1].split("\n"):
+            yield indentation + line if line else ""
+
+
 class BlankLine(block_token.BlockToken):
     """
     Blank line token. Represents a single blank line.
@@ -357,18 +364,14 @@ class MarkdownRenderer(BaseRenderer):
     def render_block_code(
         self, token: block_token.BlockCode, max_line_length: Optional[float]
     ) -> Iterable[str]:
-        lines = token.content[:-1].split("\n")
-        return self.prefix_lines(lines, "    ")
+        return _indent_code_lines(token.content, "    ")
 
     def render_fenced_code_block(
         self, token: block_token.CodeFence, max_line_length: Optional[float]
     ) -> Iterable[str]:
         indentation = " " * token.indentation
         yield indentation + token.delimiter + token.info_string
-        if token.content:
-            yield from self.prefix_lines(
-                token.content[:-1].split("\n"), indentation
-            )
+        yield from _indent_code_lines(token.content, indentation)
         yield indentation + token.delimiter
 
     def render_list(

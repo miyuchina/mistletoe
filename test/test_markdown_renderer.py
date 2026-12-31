@@ -339,6 +339,16 @@ class TestMarkdownRenderer(unittest.TestCase):
         output = self.roundtrip(input)
         self.assertEqual(output, "".join(input))
 
+    def test_code_blocks_preserve_whitespace_only_lines(self):
+        for input in (
+            "    first\n      \n    last\n",
+            "~~~\n\n  \n~~~\n",
+            "  ~~~\n\n   \n  ~~~\n",
+            "> ~~~\n> \t\n> ~~~\n",
+        ):
+            with self.subTest(input=input):
+                self.assertEqual(self.roundtrip(input), input)
+
     def test_blank_lines_following_code_block(self):
         input = [
             "    code block\n",
