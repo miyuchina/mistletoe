@@ -657,17 +657,22 @@ class ListItem(BlockToken):
         if content.strip() == '':
             # item starting with a blank line: look for the next non-blank line
             prepend = indentation + len(leader) + 1
-            blanks = 1
+            last_blank = None
             while next_line is not None and next_line.strip() == '':
-                blanks += 1
-                next(lines)
+                last_blank = next(lines)
                 next_line = lines.peek()
             # if the line following the list marker is also empty, then this is an empty
             # list item.
-            if blanks > 1:
+            if last_blank is not None:
                 parse_buffer = tokenizer.ParseBuffer()
                 parse_buffer.loose = True
                 next_marker = cls.parse_marker(next_line) if next_line is not None else None
+                if next_line is not None and next_marker is None:
+                    # Keep the separator unless it would start indented code.
+                    first = next((t for t in lines.token_types
+                                  if t.start(last_blank)), None)
+                    if first is not BlockCode:
+                        lines.backstep()
                 return (parse_buffer, indentation, prepend, leader, start_line), next_marker
         else:
             line_buffer.append(content)
