@@ -10,8 +10,14 @@ def main(args):
     namespace = parse(args)
     if namespace.filenames:
         convert(namespace.filenames, namespace.renderer)
-    else:
+    elif sys.stdin.isatty():
         interactive(namespace.renderer)
+    else:
+        # Piped input: convert stdin directly. The interactive loop
+        # would spin forever here, because input() keeps raising
+        # EOFError once a pipe reaches its end.
+        rendered = mistletoe.markdown(sys.stdin.read(), namespace.renderer)
+        sys.stdout.buffer.write(rendered.encode())
 
 
 def convert(filenames, renderer):
@@ -45,6 +51,13 @@ def interactive(renderer):
             prompt, more = ('... ', True) if more else ('>>> ', True)
             contents.append(input(prompt) + '\n')
         except EOFError:
+            if not contents:
+                # EOF at an empty prompt: exit instead of spinning.
+                # This also covers stdin redirected from /dev/null on
+                # Windows, where isatty() reports True for NUL but
+                # every read is already at EOF.
+                print('\nExiting.')
+                break
             print('\n' + mistletoe.markdown(contents, renderer), end='')
             more = False
             contents = []
