@@ -260,6 +260,16 @@ class TestListAndListItem(unittest.TestCase):
         list_item = block_token.tokenize(lines)[0].children[0]
         self.assertEqual(list_item.loose, False)
 
+    def test_blank_line_after_empty_nested_item_makes_outer_item_loose(self):
+        lines = ['- outer\n', '  - inner\n', '  -\n', '\n', '  tail\n']
+        self.assertTrue(block_token.tokenize(lines)[0].children[0].loose)
+
+    def test_indented_blank_after_empty_item_is_not_code(self):
+        tokens = block_token.tokenize(['-\n', '    \n', 'foo\n'])
+        self.assertEqual(len(tokens), 2)
+        tokens = block_token.tokenize(['-\n', '\t\n', '    code\n'])
+        self.assertEqual(tokens[1].content, 'code\n')
+
     def test_list_item_parses_interleaved_code_and_paragraph_blocks(self):
         lines = ['1.      indented code\n',
                  '\n',
