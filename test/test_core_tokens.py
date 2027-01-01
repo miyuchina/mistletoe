@@ -1,8 +1,10 @@
 from unittest import TestCase
 from time import perf_counter
-from mistletoe import markdown
-from mistletoe.core_tokens import (MatchObj, Delimiter, follows, shift_whitespace,
-        is_control_char, deactivate_delimiters, preceded_by, succeeded_by)
+from mistletoe import Document, markdown, span_token
+from mistletoe.core_tokens import (MatchObj, Delimiter, find_core_tokens, follows,
+        shift_whitespace, is_control_char, deactivate_delimiters, preceded_by,
+        succeeded_by)
+from mistletoe.html_renderer import HtmlRenderer
 
 
 class TestCoreTokens(TestCase):
@@ -36,6 +38,23 @@ class TestCoreTokens(TestCase):
             markdown('[x](u`v) `good`'),
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
+
+    def test_code_spans_do_not_outlive_a_render_without_inline_code(self):
+        class NoInlineCode(HtmlRenderer):
+            def __init__(self):
+                super().__init__()
+                span_token.remove_token(span_token.InlineCode)
+
+        with NoInlineCode() as renderer:
+            self.assertEqual(renderer.render(Document('`stale code` here\n')),
+                             '<p>`stale code` here</p>\n')
+        self.assertEqual(markdown('plain text that is long enough\n'),
+                         '<p>plain text that is long enough</p>\n')
+
+    def test_a_direct_call_leaves_no_code_spans_for_the_next_render(self):
+        find_core_tokens('`direct` call', None)
+        self.assertEqual(markdown('plain text that is long enough\n'),
+                         '<p>plain text that is long enough</p>\n')
 
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
