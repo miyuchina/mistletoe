@@ -121,13 +121,6 @@ class LaTeXRenderer(BaseRenderer):
         return '\\item {}\n'.format(inner)
 
     def render_table(self, token):
-        def render_align(column_align):
-            if column_align != [None]:
-                cols = [get_align(col) for col in token.column_align]
-                return '{{{}}}'.format(' '.join(cols))
-            else:
-                return ''
-
         def get_align(col):
             if col is None:
                 return 'l'
@@ -147,7 +140,8 @@ class LaTeXRenderer(BaseRenderer):
         else:
             head_rendered = ''
         inner = self.render_inner(token)
-        align = render_align(token.column_align)
+        cols = [get_align(col) for col in token.column_align]
+        align = '{{{}}}'.format(' '.join(cols))
         return template.format(inner=head_rendered + inner, align=align)
 
     def render_table_row(self, token) -> str:

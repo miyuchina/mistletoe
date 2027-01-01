@@ -111,7 +111,7 @@ class TestLaTeXRenderer(TestCase):
             self._test_token('Table', expected, column_align=[None, 0, 1])
 
     def test_table_without_header(self):
-        expected = ('\\begin{tabular}\ninner\\end{tabular}\n')
+        expected = ('\\begin{tabular}{l}\ninner\\end{tabular}\n')
         self._test_token('Table', expected, without_attrs=['header'],
                          column_align=[None])
 
@@ -133,6 +133,12 @@ class TestLaTeXRenderer(TestCase):
                   'inner'
                   '\\end{document}\n')
         self._test_token('Document', expected, footnotes={})
+
+
+class TestLaTeXTables(TestCase):
+    def test_single_column_default_alignment(self):
+        table = "| Name |\n| --- |\n| Ada |\n"
+        self.assertIn(r"\begin{tabular}{l}", markdown(table, LaTeXRenderer))
 
 
 class TestHtmlEntity(TestCase):
