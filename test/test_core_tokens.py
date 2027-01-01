@@ -37,6 +37,10 @@ class TestCoreTokens(TestCase):
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
 
+    def test_backslash_at_the_end_is_not_in_a_delimiter_run(self):
+        self.assertEqual(markdown('**a*\\'), '<p>*<em>a</em>\\</p>\n')
+        self.assertEqual(markdown('__a_\\'), '<p>_<em>a</em>\\</p>\n')
+
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
         self.assertEqual(match.start(), 0)
