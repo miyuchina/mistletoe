@@ -41,11 +41,12 @@ class TestStrong(TestBranchToken):
         self._test_token(next(tokens), '***baz', children=False)
 
     def test_overlapping_delimiter_runs_do_not_crash(self):
+        # As in CommonMark: **a***<em>a</em>. The ** is not closed,
+        # because 2 + 4 (the run lengths) is a multiple of 3.
         tokens = list(span_token.tokenize_inner('**a****a*'))
-        self.assertEqual(len(tokens), 3)
-        self.assertIsInstance(tokens[0], span_token.Strong)
-        self.assertIsInstance(tokens[2], span_token.Emphasis)
-        self.mock.assert_any_call('*')
+        self.assertEqual(len(tokens), 2)
+        self.assertIsInstance(tokens[1], span_token.Emphasis)
+        self.mock.assert_any_call('**a***')
 
     def test_issue_261_asterisk_sequences_do_not_crash(self):
         cases = [

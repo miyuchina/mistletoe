@@ -37,6 +37,39 @@ class TestCoreTokens(TestCase):
             '<p><a href="u%60v">x</a> <code>good</code></p>\n',
         )
 
+    def test_rule_of_3_uses_delimiter_run_lengths(self):
+        # The run *** keeps its length 3 after one * of it closes *foo,
+        # so 3 + 1 is no multiple of 3 and the last * closes the rest.
+        self.assertEqual(
+            markdown('*foo***bar*'),
+            '<p><em>foo</em>*<em>bar</em></p>\n',
+        )
+
+    def test_openers_bottom_per_kind_of_closer(self):
+        # ** finds no opener (1 + 2 is a multiple of 3), but that must not
+        # stop the last *, a different kind of closer, from closing *foo.
+        self.assertEqual(
+            markdown('snake_case *foo**bar*'),
+            '<p>snake_case <em>foo**bar</em></p>\n',
+        )
+
+    def test_openers_bottom_per_can_open_of_closer(self):
+        # The first single * can also open, so it cannot close ** (2 + 1 is
+        # a multiple of 3). The last * cannot open, so it still can.
+        # cmark had this wrong too, see commonmark/cmark#383.
+        self.assertEqual(
+            markdown('**_*_*'),
+            '<p>*<em><em>*</em></em></p>\n',
+        )
+
+    def test_openers_bottom_after_delimiters_are_removed(self):
+        # The first __ finds no opener. After **foo__** is matched and its
+        # delimiters are removed, the last __ must still find the one before it.
+        self.assertEqual(
+            markdown('snake_case **foo__** __bar__'),
+            '<p>snake_case <strong>foo__</strong> <strong>bar</strong></p>\n',
+        )
+
     def test_match_obj(self):
         match = MatchObj(0, 2, (0, 1, 'a'), (1, 2, 'b'))
         self.assertEqual(match.start(), 0)
