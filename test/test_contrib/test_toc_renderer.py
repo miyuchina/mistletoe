@@ -58,3 +58,14 @@ class TestTocRenderer(TestCase):
         heading_item = toc.children[0].children[1].children[1].children[1].children[0]
         self.assertIsInstance(heading_item, block_token.ListItem)
         self.assertEqual(heading_item.children[0].children[0].content, 'subsubheading 1')
+
+    def test_toc_starts_at_a_deep_heading(self):
+        with TocRenderer() as renderer:
+            renderer.render(Document('### Start\n##### Example\n## End\n'))
+            toc = renderer.toc
+            self.assertIsInstance(toc, block_token.List)
+            self.assertEqual(len(toc.children), 2)
+            self.assertEqual(toc.children[1].children[0].children[0].content, 'End')
+            nested = toc.children[0].children[1]
+            self.assertIsInstance(nested, block_token.List)
+            self.assertEqual(nested.children[0].children[0].children[0].content, 'Example')
